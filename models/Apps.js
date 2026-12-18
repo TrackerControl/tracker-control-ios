@@ -1,5 +1,5 @@
 const { Pool } = require('pg');
-const { claimAnalysis } = require('../lib/claimAnalysis');
+const { claimAnalysis, syncAnalyserPolicy } = require('../lib/claimAnalysis');
 const {
     APP_ID_PATTERN_SOURCE,
     MAX_APP_ID_LENGTH,
@@ -443,6 +443,7 @@ module.exports = {
     countAnalysed,
     addApp,
     nextApp,
+    syncAnalyserPolicy: () => syncAnalyserPolicy(pool),
     analyserOnline,
     updateAnalysis,
     getAllApps,

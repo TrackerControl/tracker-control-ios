@@ -351,7 +351,7 @@ The ordinary loop still checks daily limits and the circuit breaker before takin
 
 ### Rollout
 
-1. Deploy the website first. Run `node scripts/migrate.js` with the web service's scheduling settings, as on normal startup. Migration 015 requires PostgreSQL 13+ and the public schema. The migration runner refreshes the scheduling policy. Keep the analyser version aligned with the website. Use the same database owner for migrations and the web process.
+1. Deploy the website first. Run `node scripts/migrate.js` and start the web service. Migration 015 requires PostgreSQL 13+ and the public schema. The web process publishes its scheduling policy before accepting requests. Both transports use that policy. Running migrations alone leaves it unchanged. Keep the analyser version aligned with the website. Use the same database owner for migrations and the web process.
 2. As the database owner, create a dedicated login in the application database. Set its password interactively with psql. Check that the login inherits no other roles or public table access. Grant only the two no-argument functions.
 
 ```sql
@@ -371,6 +371,6 @@ ANALYSER_DATABASE_CA_FILE=/etc/tracker-ios/ca.crt
 ANALYSER_DATABASE_CERT_FILE=/etc/tracker-ios/server.crt
 ```
 
-6. After any current job completes, restart `tracker-control-ios-analyser`. Verify `/healthz/analyser` returns 200, idle HTTP polling ceases and a newly queued app completes. A heartbeat expires after one hour. Roll back by clearing `ANALYSER_DATABASE_URL_FILE` and restarting between jobs. Leave the migration in place for the web endpoint.
+6. After any current job completes, restart `tracker-control-ios-analyser`. Verify `/healthz/analyser` returns 200, idle HTTP polling ceases and a newly queued app completes. During download-limit and circuit-breaker pauses, the Pi checks in every 15 minutes without claiming work. A heartbeat expires after one hour. Roll back by clearing `ANALYSER_DATABASE_URL_FILE` and restarting between jobs. Leave the migration in place for the web endpoint.
 
 For integration tests, set `QUEUE_TEST_DATABASE_URL` to an **empty disposable database** with permission to create roles, then run `node --test test/postgresQueue.test.js`. The test applies all migrations and creates a test role. CI uses an ephemeral PostgreSQL service.

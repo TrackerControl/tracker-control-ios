@@ -7,7 +7,7 @@ const { Client } = require('pg');
 const { isValidAppId } = require('../lib/appId');
 
 // Never inherit the website's owner connection or let URL options override TLS.
-// Keep the password out of argv and out of the analyser's child environments.
+// Read the database password from disk. The shell passes only the file paths.
 function connectionOptions(file, caFile, certFile) {
   const url = new URL(fs.readFileSync(file, 'utf8').trim());
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.search || url.hash ||
@@ -43,7 +43,7 @@ function connectionOptions(file, caFile, certFile) {
 // A wake only means "check again". Return to Bash to recheck download limits
 // before claiming. LISTEN commits before the claim so no enqueue can slip
 // between an empty result and going to sleep.
-async function claimOrWait(client, waitMs = 15 * 60 * 1000) {
+async function claimOrWait(client, { waitMs = 15 * 60 * 1000, heartbeatOnly = false } = {}) {
   let wake;
   const event = new Promise(resolve => { wake = resolve; });
   const disconnected = () => wake('disconnect');
@@ -55,8 +55,9 @@ async function claimOrWait(client, waitMs = 15 * 60 * 1000) {
   let timer;
   try {
     await client.connect();
-    if (waitMs) await client.query('LISTEN analysis_queued');
+    if (!heartbeatOnly && waitMs) await client.query('LISTEN analysis_queued');
     await client.query('SELECT public.analyser_check_in()');
+    if (heartbeatOnly) return null;
     const { rows } = await client.query('SELECT * FROM public.claim_next_analysis()');
     if (rows.length) return rows[0];
     if (waitMs) {
@@ -76,7 +77,10 @@ async function main() {
     process.env.ANALYSER_DATABASE_CA_FILE,
     process.env.ANALYSER_DATABASE_CERT_FILE
   );
-  const row = await claimOrWait(new Client(options), process.env.RUN_ONCE === '1' ? 0 : undefined);
+  const row = await claimOrWait(new Client(options), {
+    waitMs: process.env.RUN_ONCE === '1' ? 0 : undefined,
+    heartbeatOnly: process.argv[2] === '--heartbeat'
+  });
   if (!row) return;
   if (!isValidAppId(row.appid) || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(row.analysis_claim_token)) {
     throw new Error('Invalid assignment');

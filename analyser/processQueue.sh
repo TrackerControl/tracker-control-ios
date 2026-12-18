@@ -811,6 +811,32 @@ if [ -n "$ONLY_APP_ID" ]; then
 	exit $?
 fi
 
+postgres_queue()
+{
+	env -i PATH="$PATH" RUN_ONCE="$RUN_ONCE" \
+		ANALYSER_DATABASE_URL_FILE="$ANALYSER_DATABASE_URL_FILE" \
+		ANALYSER_DATABASE_CA_FILE="${ANALYSER_DATABASE_CA_FILE:-}" \
+		ANALYSER_DATABASE_CERT_FILE="${ANALYSER_DATABASE_CERT_FILE:-}" \
+		node postgresQueue.js "$@"
+}
+
+# Keep the analyser visible even during a full day at the download limit.
+# A failed check-in must never shorten the pause or claim a job.
+pause_queue()
+{
+	local remaining="$CIRCUIT_BREAKER_SLEEP" interval
+	if [ -z "${ANALYSER_DATABASE_URL_FILE:-}" ]; then
+		sleep "$remaining"
+		return
+	fi
+	while [ "$remaining" -gt 0 ]; do
+		postgres_queue --heartbeat || echo "Database heartbeat failed." >&2
+		interval=$((remaining > 900 ? 900 : remaining))
+		sleep "$interval"
+		remaining=$((remaining - interval))
+	done
+}
+
 while true; do
 	reset_daily_counter
 
@@ -820,20 +846,20 @@ while true; do
 	fi
 
 	if ! check_daily_limit; then
-		sleep "$CIRCUIT_BREAKER_SLEEP"
+		pause_queue
 		continue
 	fi
 
 	if [ "$consecutive_failures" -ge "$CONSECUTIVE_FAILURE_LIMIT" ]; then
 		echo "Circuit breaker tripped after $consecutive_failures consecutive failures. Sleeping for $CIRCUIT_BREAKER_SLEEP seconds."
-		sleep "$CIRCUIT_BREAKER_SLEEP"
+		pause_queue
 		consecutive_failures=0
 		continue
 	fi
 
 	echo "Fetching apps to install"
 	if [ -n "${ANALYSER_DATABASE_URL_FILE:-}" ]; then
-		if ! assignment=$(ANALYSER_DATABASE_URL_FILE="$ANALYSER_DATABASE_URL_FILE" RUN_ONCE="$RUN_ONCE" node postgresQueue.js); then
+		if ! assignment=$(postgres_queue); then
 			if [ "$RUN_ONCE" = "1" ]; then exit 1; fi
 			sleep 30
 			continue
