@@ -37,14 +37,13 @@ app.disable('x-powered-by')
 
 const os = require('os');
 const analyserPaths = new Set([
-  '/queue',
   '/uploadanalysis',
   '/reportanalysisfailure'
 ]);
 
 // Express routing is case-insensitive and lenient about trailing slashes,
 // so normalise the same way before matching against the analyser path set —
-// otherwise `/UploadAnalysis` or `/queue/` reach the handlers while skipping
+// otherwise `/UploadAnalysis` or `/uploadAnalysis/` reach the handlers while skipping
 // this gate.
 const isAnalyserPath = (req) =>
   analyserPaths.has(req.path.toLowerCase().replace(/\/+$/, ''));
@@ -167,7 +166,7 @@ app.post('/reportAnalysisFailure', express.text({ limit: analyserBodyLimit }));
 // serve static files
 // New asset contents get new URLs, including through caches that ignore queries.
 const assetHash = crypto.createHash('sha256');
-for (const file of ['css/styles.css', 'js/filter.js', 'js/site.js', 'images/trackercontrol.png'])
+for (const file of ['css/styles.css', 'js/filter.js', 'js/site.js', 'js/analysis-pending.js', 'images/trackercontrol.png'])
   assetHash.update(fs.readFileSync(path.join(__dirname, 'public', file)));
 app.locals.assetPrefix = `/assets/${assetHash.digest('hex').slice(0, 16)}`;
 app.use(app.locals.assetPrefix, express.static(path.join(__dirname, 'public')));

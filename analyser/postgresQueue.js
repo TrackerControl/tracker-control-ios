@@ -43,7 +43,7 @@ function connectionOptions(file, caFile, certFile) {
 // A wake only means "check again". Return to Bash to recheck download limits
 // before claiming. LISTEN commits before the claim so no enqueue can slip
 // between an empty result and going to sleep.
-async function claimOrWait(client, { waitMs = 15 * 60 * 1000 } = {}) {
+async function claimOrWait(client, { waitMs = 86400000 } = {}) {
   let wake;
   const event = new Promise(resolve => { wake = resolve; });
   const disconnected = () => wake('disconnect');
@@ -57,9 +57,12 @@ async function claimOrWait(client, { waitMs = 15 * 60 * 1000 } = {}) {
     await client.connect();
     if (waitMs) await client.query('LISTEN analysis_queued');
     const { rows } = await client.query('SELECT * FROM public.claim_next_analysis()');
-    if (rows.length) return rows[0];
+    const assignment = rows[0];
+    if (assignment.appid !== null) return assignment;
     if (waitMs) {
-      timer = setTimeout(() => wake('timeout'), waitMs);
+      const seconds = assignment.wait_seconds;
+      if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86400) throw new Error('Invalid queue deadline');
+      timer = setTimeout(() => wake('timeout'), Math.min(waitMs, seconds * 1000));
       if (await event === 'disconnect') throw new Error('Listener disconnected');
     }
     return null;

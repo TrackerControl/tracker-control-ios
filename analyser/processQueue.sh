@@ -4,6 +4,7 @@
 SCRIPTPATH="$( cd -- "$(dirname "$0")" >/dev/null 2>&1 ; pwd -P )"
 cd $SCRIPTPATH
 
+run_once_override="${RUN_ONCE:-}"
 # load analyser settings from .env file
 if [ -f .env ]; then
 	set -a
@@ -47,9 +48,8 @@ fi
 : "${DOWNLOAD_WATCHDOG_INTERVAL:=5}"
 : "${NETWORK_INTERFACE:=}"
 : "${DAILY_BYTES_FILE:=./daily-download-bytes.txt}"
-: "${RUN_ONCE:=0}"
+RUN_ONCE="${run_once_override:-${RUN_ONCE:-0}}"
 : "${LIVE_LOG:=1}"
-: "${ONLY_APP_ID:=}"
 : "${PRESERVE_ANALYSIS_ARTIFACTS:=1}"
 : "${ANALYSIS_ARCHIVE_DIR:=./analysis-artifacts}"
 : "${PRESERVE_IPAS:=0}"
@@ -113,9 +113,7 @@ fi
 curl_auth_config=$(mktemp)
 chmod 600 "$curl_auth_config"
 printf 'header = "Authorization: Bearer %s"\n' "$UPLOAD_PASSWORD" > "$curl_auth_config"
-queue_headers=$(mktemp)
-chmod 600 "$queue_headers"
-trap 'rm -f "$curl_auth_config" "$queue_headers"' EXIT
+trap 'rm -f "$curl_auth_config"' EXIT
 
 mkdir -p ipas
 mkdir -p classes
@@ -426,19 +424,6 @@ upload_analysis()
 		"$SERVER/uploadAnalysis?appId=$(urlencode "$appId")&analysisVersion=$(urlencode "$ANALYSIS_VERSION")" \
 		-H "X-Analysis-Claim-Token: $claimToken" \
 		-d @"analysis/$appId.json" -H "Content-Type: application/json" > /dev/null
-}
-
-fetch_queue_app()
-{
-	local queueUrl="$1"
-	: > "$queue_headers"
-	appId=$(curl -sS -K "$curl_auth_config" -D "$queue_headers" "$queueUrl" --fail) || return 1
-	claimToken=$(awk 'tolower($1) == "x-analysis-claim-token:" { gsub(/\r/, "", $2); print $2; exit }' "$queue_headers")
-
-	if [ -n "$appId" ] && [ -z "$claimToken" ]; then
-		echo "Queue response for $appId did not include an analysis claim token." >&2
-		return 1
-	fi
 }
 
 download()
@@ -784,28 +769,14 @@ process_app()
 	[ "$success" -eq 1 ]
 }
 
-if [ -n "$ONLY_APP_ID" ]; then
-	reset_daily_counter
-
-	if ! check_daily_limit; then
-		exit 1
-	fi
-
-	echo "Queueing $ONLY_APP_ID for exact processing"
-	reset_output=$(cd "$SCRIPTPATH/.." && node scripts/queue-refetch.js --appid="$ONLY_APP_ID" --apply)
-	echo "$reset_output"
-	if ! echo "$reset_output" | grep -q '^Queued 1 apps for refetch\.'; then
-		echo "Could not queue $ONLY_APP_ID for exact processing."
-		exit 1
-	fi
-
-	if ! fetch_queue_app "$SERVER/queue?appId=$(urlencode "$ONLY_APP_ID")" || [ -z "$appId" ]; then
-		echo "Could not claim $ONLY_APP_ID for exact processing."
-		exit 1
-	fi
-
-	process_app "$appId" "$claimToken"
-	exit $?
+# Reject obsolete commands rather than accidentally processing a different app.
+if [ -n "${ONLY_APP_ID:-}" ]; then
+	echo "ONLY_APP_ID has been retired. Use scripts/queue-refetch.js from an administrative checkout." >&2
+	exit 1
+fi
+if [ -z "${ANALYSER_DATABASE_URL_FILE:-}" ] || [ ! -r "$ANALYSER_DATABASE_URL_FILE" ]; then
+	echo "Set ANALYSER_DATABASE_URL_FILE to a readable database URL file." >&2
+	exit 1
 fi
 
 postgres_queue()
@@ -821,6 +792,7 @@ while true; do
 	reset_daily_counter
 
 	if ! check_daily_limit; then
+		if [ "$RUN_ONCE" = "1" ]; then exit 1; fi
 		sleep "$CIRCUIT_BREAKER_SLEEP"
 		continue
 	fi
@@ -832,34 +804,19 @@ while true; do
 		continue
 	fi
 
-	echo "Fetching apps to install"
-	if [ -n "${ANALYSER_DATABASE_URL_FILE:-}" ]; then
-		if ! assignment=$(postgres_queue); then
-			if [ "$RUN_ONCE" = "1" ]; then exit 1; fi
-			sleep 30
-			continue
-		fi
-		if [ -z "$assignment" ]; then
-			if [ "$RUN_ONCE" = "1" ]; then exit 0; fi
-			continue
-		fi
-		read -r appId claimToken <<< "$assignment"
-		unset assignment
-	elif ! fetch_queue_app "$SERVER/queue"; then
-		echo "Failed to fetch a queue assignment."
-		appId=""
-		claimToken=""
+	if ! assignment=$(postgres_queue); then
+		if [ "$RUN_ONCE" = "1" ]; then exit 1; fi
+		sleep 30
+		continue
 	fi
-
-	if [ "$appId" == "" ] ; then
-	   echo "No app to process.."
-	else
-		process_app "$appId" "$claimToken"
+	if [ -z "$assignment" ]; then
+		if [ "$RUN_ONCE" = "1" ]; then exit 0; fi
+		continue
 	fi
-
-	if [ "$RUN_ONCE" = "1" ]; then
-		exit 0
-	fi
-
+	read -r appId claimToken <<< "$assignment"
+	unset assignment
+	process_app "$appId" "$claimToken"
+	result=$?
+	if [ "$RUN_ONCE" = "1" ]; then exit "$result"; fi
 	sleepabit
 done

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 test('analyser endpoints accept bearer auth and reject missing auth', async t => {
-  t.mock.method(require('../models/Apps'), 'nextApp', async () => null);
+  t.mock.method(require('../models/Apps'), 'updateAnalysis', async () => ({ rowCount: 0 }));
   process.env.UPLOAD_PASSWORD = 'test-secret';
   const app = require('../server');
 
@@ -12,16 +12,19 @@ test('analyser endpoints accept bearer auth and reject missing auth', async t =>
 
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
-    const headerResponse = await fetch(`${base}/queue`, {
-      headers: { authorization: 'Bearer test-secret' }
+    const url = base + '/uploadAnalysis?appId=com.example.app&analysisVersion=4';
+    const headerResponse = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-secret', 'content-type': 'application/json',
+        'x-analysis-claim-token': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+      body: '{}'
     });
-    const queryResponse = await fetch(`${base}/queue?password=test-secret`);
-    const missingResponse = await fetch(`${base}/queue`);
-
-    for (const path of ['/ping', '/healthz/analyser']) {
+    const queryResponse = await fetch(url + '&password=test-secret', { method: 'POST' });
+    const missingResponse = await fetch(url, { method: 'POST' });
+    for (const path of ['/queue', '/ping', '/healthz/analyser']) {
       assert.equal((await fetch(base + path)).status, 404);
     }
-    assert.equal(headerResponse.status, 200);
+    assert.equal(headerResponse.status, 409);
     assert.equal(queryResponse.status, 400);
     assert.equal(missingResponse.status, 400);
   } finally {

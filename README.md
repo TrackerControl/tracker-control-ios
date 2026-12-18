@@ -207,9 +207,10 @@ Copy the example config:
 cp analyser/.env.example analyser/.env
 ```
 
-Set at least:
+Follow the [PostgreSQL queue rollout](#postgresql-analyser-queue) before starting the analyser. Set at least:
 
 ```sh
+ANALYSER_DATABASE_URL_FILE=/etc/tracker-ios/queue.url
 SERVER=https://your-server.example
 UPLOAD_PASSWORD=change-me
 ANALYSIS_VERSION=4
@@ -231,10 +232,10 @@ Run the queue processor:
 bash analyser/processQueue.sh
 ```
 
-To analyse one app immediately:
+To claim at most one eligible job and exit without waiting for new work:
 
 ```sh
-ONLY_APP_ID=com.spotify.client bash analyser/processQueue.sh
+RUN_ONCE=1 bash analyser/processQueue.sh
 ```
 
 The default analysis path uses `trackerscan` and uploads analysis version 4. The legacy Frida flow is still available with:
@@ -260,25 +261,15 @@ For maintenance, use `sudo bash /opt/tracker-control-ios/scripts/manage-raspi-ip
 
 ## Queue And Operations
 
-The website exposes analyser endpoints:
+The analyser claims work through PostgreSQL. The website accepts results over HTTPS:
 
-- `GET /queue` returns the next app to process in the response body and its one-use assignment token in the `X-Analysis-Claim-Token` response header.
 - `POST /uploadAnalysis` stores successful analysis results when sent with the assignment's `X-Analysis-Claim-Token` header.
 - `POST /reportAnalysisFailure` stores failed analysis results when sent with the assignment's `X-Analysis-Claim-Token` header.
 
 Analyzer requests authenticate with `Authorization: Bearer $UPLOAD_PASSWORD`.
 Authentication and assignment tokens serve different purposes: the bearer token authorises the analyser, while the assignment token prevents an expired worker from overwriting a newer result.
 
-### Claim-token rollout
-
-The claim-token migration deliberately requeues every in-flight assignment that predates tokens. Use a coordinated deployment:
-
-1. Stop all analyser queue processors.
-2. Deploy the website and run `npm run migrate` (or start it with `npm run start`).
-3. Deploy the matching `analyser/processQueue.sh` to every analyser host.
-4. Restart the analysers.
-
-The `/queue` response body remains a plain bundle ID, but older analyser scripts do not return the required claim header. Their completion requests will be rejected and must not remain running after the migration. Any interrupted work is safely available to the updated analysers because the migration requeues it.
+To requeue a specific app, run `node scripts/queue-refetch.js --appid=com.spotify.client` in an administrative checkout, review the dry run and repeat with `--apply`. This snapshots and clears the previous result. The app enters the normal priority queue. Do not put administrative credentials on the Pi.
 
 `GET /healthz` returns `200` when the website can reach PostgreSQL.
 
@@ -339,15 +330,15 @@ The `Update Exodus trackers` workflow runs it monthly and opens a PR when someth
 
 This project is licensed under AGPLv3.
 
-## Optional direct PostgreSQL analyser queue
+## PostgreSQL analyser queue
 
-Use this when keeping Postgres awake is acceptable and the website should be able to sleep. An idle analyser uses a dedicated session with `LISTEN analysis_queued`. A committed queue insert or requeue wakes it immediately. Every 15 minutes it reconnects and checks again for expired claims, stale results and missed notifications. Failed connections retry after 30 seconds. A listener may keep the database running and public TCP traffic may incur egress charges.
+The analyser uses a dedicated PostgreSQL session with `LISTEN analysis_queued`. It subscribes before trying to claim a job. When the queue is empty, the database returns the time until the next stale result, retry or expired lease, capped at one day. Committed queue changes and scheduling policy changes wake the listener sooner. Failed connections retry after 30 seconds. A listener may keep the database running and public TCP traffic may incur egress charges.
 
-The ordinary loop still checks daily limits and the circuit breaker before taking work. Both queue transports use the same atomic claim operation. Results and failures still go over HTTPS for validation, history and cache invalidation. The manual `ONLY_APP_ID` reset path continues to require its existing administrative setup. Do not give the service account owner credentials for that operation.
+The analyser checks download limits and the circuit breaker before each claim. The claim function returns a bundle ID and one-use token. Results and failures go over HTTPS for validation, history and cache invalidation.
 
 ### Rollout
 
-1. Deploy the website first. Run `node scripts/migrate.js` and start the web service. Migration 015 requires PostgreSQL 13+ and the public schema. The web process publishes its scheduling policy before accepting requests. Both transports use that policy. Running migrations alone leaves it unchanged. Keep the analyser version aligned with the website. Use the same database owner for migrations and the web process.
+1. Wait for in-flight work to finish and stop all old analysers before deploying the website. The HTTP queue endpoint is removed. Run `node scripts/migrate.js` and start the web service. Migration 015 requires PostgreSQL 13+ and the public schema. The web process publishes its scheduling policy before accepting requests. Running migrations alone leaves it unchanged. Keep the analyser version aligned with the website. Use the same database owner for migrations and the web process.
 2. As the database owner, create a dedicated login in the application database. Set its password interactively with psql. Check that the login inherits no other roles or public table access. Grant only the no-argument claim function.
 
 ```sql
@@ -367,6 +358,6 @@ ANALYSER_DATABASE_CA_FILE=/etc/tracker-ios/ca.crt
 ANALYSER_DATABASE_CERT_FILE=/etc/tracker-ios/server.crt
 ```
 
-6. After any current job completes, restart `tracker-control-ios-analyser`. Verify idle HTTP polling ceases and a newly queued app completes. Roll back by clearing `ANALYSER_DATABASE_URL_FILE` and restarting between jobs. Leave the migration in place for the web endpoint.
+6. Start `tracker-control-ios-analyser`. Verify idle HTTP polling ceases and a newly queued app completes. To roll back, stop the analysers between jobs and restore the previous website and analyser versions together.
 
 For integration tests, set `QUEUE_TEST_DATABASE_URL` to an **empty disposable database** with permission to create roles, then run `node --test test/postgresQueue.test.js`. The test applies all migrations and creates a test role. CI uses an ephemeral PostgreSQL service.

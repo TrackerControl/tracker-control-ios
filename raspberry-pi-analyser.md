@@ -60,10 +60,13 @@ Edit:
 sudo nano /opt/tracker-control-ios/analyser/.env
 ```
 
+Set up the [restricted PostgreSQL login and TLS](README.md#postgresql-analyser-queue) first. Use a separate URL file outside the checkout. The web server accepts results only.
+
 Minimum useful config:
 
 ```sh
 SERVER=https://your-railway-app.example
+ANALYSER_DATABASE_URL_FILE=/etc/tracker-ios/queue.url
 UPLOAD_PASSWORD=change-me
 ANALYSIS_VERSION=4
 ANALYSIS_MODE=trackerscan
@@ -235,11 +238,11 @@ sudo -u trackerios env HOME=/var/lib/trackerios \
   --keychain-passphrase change-me-local-passphrase
 ```
 
-Then test a small download manually if needed:
+With the service stopped, process at most one eligible job. This runs the full analysis and uploads the result if work is available:
 
 ```sh
 cd /opt/tracker-control-ios/analyser
-sudo -u trackerios env HOME=/var/lib/trackerios RUN_ONCE=1 ONLY_APP_ID=com.spotify.client bash processQueue.sh
+sudo -u trackerios env HOME=/var/lib/trackerios RUN_ONCE=1 bash processQueue.sh
 ```
 
 ## Start The Service
@@ -273,17 +276,6 @@ Check status:
 ```sh
 systemctl status tracker-control-ios-analyser
 ```
-
-## Run One Specific App
-
-For a one-off test without queue priority:
-
-```sh
-cd /opt/tracker-control-ios/analyser
-sudo -u trackerios env HOME=/var/lib/trackerios ONLY_APP_ID=com.spotify.client bash processQueue.sh
-```
-
-This snapshots and clears the app's current analysis, processes exactly that app, uploads the result, and exits.
 
 ## Updating The Pi Deployment
 

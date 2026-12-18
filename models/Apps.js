@@ -1,5 +1,5 @@
 const { Pool } = require('pg');
-const { claimAnalysis, syncAnalyserPolicy } = require('../lib/claimAnalysis');
+const { syncAnalyserPolicy } = require('../lib/syncAnalyserPolicy');
 const {
     APP_ID_PATTERN_SOURCE,
     MAX_APP_ID_LENGTH,
@@ -270,8 +270,6 @@ async function addAppAndStorefront(appId, details) {
     }
 }
 
-const nextApp = (requestedAppId = null) => claimAnalysis(pool, requestedAppId);
-
 const updateAnalysisWithClient = async (client, appId, analysis, analysisVersion, claimToken) => {
     if (!isValidAppId(appId)) throw new TypeError('Invalid App Store bundle ID');
     if (!isValidAnalysisClaimToken(claimToken)) throw new TypeError('Invalid analysis claim token');
@@ -279,7 +277,7 @@ const updateAnalysisWithClient = async (client, appId, analysis, analysisVersion
     const { status, failureReason, failureRetryable } = deriveAnalysisState(analysis);
 
     // The token comparison is the completion CAS: a timed-out worker cannot
-    // update a row after nextApp has issued a new token, and a reset/replay
+    // update a row after PostgreSQL has issued a new token, and a reset/replay
     // invalidates the claim by clearing it.
     const result = await client.query(
         `UPDATE apps
@@ -435,7 +433,6 @@ module.exports = {
     countQueue,
     countAnalysed,
     addApp,
-    nextApp,
     syncAnalyserPolicy: () => syncAnalyserPolicy(pool),
     updateAnalysis,
     getAllApps,

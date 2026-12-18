@@ -26,24 +26,27 @@ async function withServer(run) {
 }
 
 test('rejected async route promises reach centralized error middleware', async () => {
-  const originalNextApp = Apps.nextApp;
+  const originalUpload = Apps.updateAnalysis;
   const originalConsoleError = console.error;
-  Apps.nextApp = async () => {
+  Apps.updateAnalysis = async () => {
     throw new Error('database unavailable');
   };
   console.error = () => {};
 
   try {
     await withServer(async (base) => {
-      const response = await fetch(`${base}/queue`, {
-        headers: { authorization: 'Bearer test-secret' }
+      const response = await fetch(base + '/uploadAnalysis?appId=com.example.app&analysisVersion=4', {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-secret', 'content-type': 'application/json',
+          'x-analysis-claim-token': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+        body: '{}'
       });
 
       assert.equal(response.status, 500);
       assert.equal(await response.text(), 'Internal server error.');
     });
   } finally {
-    Apps.nextApp = originalNextApp;
+    Apps.updateAnalysis = originalUpload;
     console.error = originalConsoleError;
   }
 });

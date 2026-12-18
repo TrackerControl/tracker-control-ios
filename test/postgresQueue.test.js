@@ -3,16 +3,17 @@ const { EventEmitter, once } = require('node:events');
 const { test } = require('node:test');
 const { Client } = require('pg');
 const { claimOrWait, connectionOptions } = require('../analyser/postgresQueue');
-const { claimAnalysis, syncAnalyserPolicy } = require('../lib/claimAnalysis');
+const { syncAnalyserPolicy } = require('../lib/syncAnalyserPolicy');
 
 class Stub extends EventEmitter {
   calls = [];
+  delay = 86400;
   async connect() {}
   async end() { this.closed = true; }
   async query(sql) {
     this.calls.push(sql);
     if (sql.includes('claim_next')) this.emit('checking');
-    return { rows: [] };
+    return { rows: [{ appid: null, wait_seconds: this.delay }] };
   }
 }
 
@@ -30,6 +31,14 @@ test('one shot never waits and periodic checks bound missed notifications', asyn
     assert.equal(await claimOrWait(client, { waitMs: wait }), null);
     assert.equal(client.calls.includes('LISTEN analysis_queued'), Boolean(wait));
   }
+});
+
+test('uses the database deadline before the daily safety check', async t => {
+  const client = new Stub();
+  client.delay = 73;
+  const timeout = t.mock.method(global, 'setTimeout', callback => { callback(); });
+  assert.equal(await claimOrWait(client), null);
+  assert.equal(timeout.mock.calls[0].arguments[1], 73000);
 });
 
 test('connection loss releases the listener for a fresh attempt', async () => {
@@ -70,9 +79,16 @@ test('real PostgreSQL migration, restricted role, wake and competing claims', { 
   await limited.connect();
   t.after(() => limited.end());
   for (const sql of ['SELECT * FROM apps', 'UPDATE analyser_policy SET stale_days = 0',
-    'SELECT * FROM claim_analysis(1,1,1,NULL)']) {
+    'SELECT * FROM analyser_policy']) {
     await assert.rejects(limited.query(sql), { code: '42501' });
   }
+  async function nextDelay() {
+    const { rows } = await limited.query('SELECT * FROM public.claim_next_analysis()');
+    assert.equal(rows[0].appid, null);
+    assert.equal(rows[0].analysis_claim_token, null);
+    return rows[0].wait_seconds;
+  }
+  assert.equal(await nextDelay(), 86400);
   const listener = pi();
   const notified = once(listener, 'notification');
   const query = listener.query.bind(listener);
@@ -87,23 +103,31 @@ test('real PostgreSQL migration, restricted role, wake and competing claims', { 
   await db.query("INSERT INTO apps (appid,details) VALUES ('com.example.one','{}')");
   assert.equal((await notified)[0].payload, '');
   assert.equal(await waiting, null);
-  const claims = await Promise.all([claimOrWait(pi(), { waitMs: 0 }), claimAnalysis(db)]);
+  const claims = await Promise.all([claimOrWait(pi(), { waitMs: 0 }), claimOrWait(pi(), { waitMs: 0 })]);
   assert.equal(claims.filter(Boolean).length, 1);
   const first = claims.find(Boolean);
   assert.equal(first.appid, 'com.example.one');
   assert.ok(first.analysis_claim_token);
+  await db.query("UPDATE analyser_policy SET timeout_minutes=10, stale_days=1");
+  assert.ok(Math.abs(await nextDelay() - 600) < 5);
   await db.query("UPDATE apps SET processing_started = now() - interval '1 day'");
   const retry = await claimOrWait(pi(), { waitMs: 0 });
   assert.notEqual(retry.analysis_claim_token, first.analysis_claim_token);
   await db.query("UPDATE apps SET status='failed', failure_retryable=false, analysis_claim_token=NULL");
   assert.equal(await claimOrWait(pi(), { waitMs: 0 }), null);
   await db.query("UPDATE apps SET status='analysed', analysed=now(), analysisversion=987");
-  assert.equal(await claimAnalysis(db), null);
+  assert.equal(await nextDelay(), 86400);
+  await db.query("UPDATE apps SET analysed=now() - interval '23 hours'");
+  assert.ok(Math.abs(await nextDelay() - 3600) < 5);
+  await db.query("UPDATE apps SET status='failed', failure_retryable=true");
+  assert.ok(Math.abs(await nextDelay() - 3600) < 5);
   assert.equal(await claimOrWait(pi(), { waitMs: 0 }), null);
   await syncAnalyserPolicy(db);
   assert.equal((await claimOrWait(pi(), { waitMs: 0 })).appid, first.appid);
   await db.query("UPDATE apps SET status='queued', analysis_claim_token=NULL");
-  assert.equal((await claimAnalysis(db, 'COM.EXAMPLE.ONE')).appid, first.appid);
+  await db.query("INSERT INTO apps (appid,details) VALUES ('com.example.popular', '{\"reviews\": 21}')");
+  assert.equal((await claimOrWait(pi(), { waitMs: 0 })).appid, 'com.example.popular');
+  assert.equal((await claimOrWait(pi(), { waitMs: 0 })).appid, first.appid);
 });
 
 test('database credentials cannot disable TLS and pinning requires the exact leaf and a CA', t => {
@@ -131,32 +155,37 @@ test('database credentials cannot disable TLS and pinning requires the exact lea
   assert.match(ssl.checkServerIdentity('proxy.example', { raw: Buffer.from('other') }).message, /Unexpected/);
 });
 
-test('the throttled shell waits without contacting the server and isolates the helper environment', t => {
+test('one-shot shell isolates credentials and rejects obsolete flags, missing config and exhausted limits', t => {
   const fs = require('node:fs');
   const path = require('node:path');
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'tc-pause-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.copyFileSync(path.join(__dirname, '../analyser/processQueue.sh'), dir + '/processQueue.sh');
   fs.writeFileSync(dir + '/.env', [
-    'UPLOAD_PASSWORD=test', 'APPLE_PASS=test', 'RUN_ONCE=1',
-    'ANALYSER_DATABASE_URL_FILE=/url', 'ANALYSER_DATABASE_CA_FILE=/ca',
+    'UPLOAD_PASSWORD=test', 'APPLE_PASS=test', 'RUN_ONCE=0',
+    'ANALYSER_DATABASE_URL_FILE=./url', 'ANALYSER_DATABASE_CA_FILE=/ca',
     'ANALYSER_DATABASE_CERT_FILE=/cert', 'MAX_DAILY_DOWNLOAD_BYTES=1',
     'CIRCUIT_BREAKER_SLEEP=1801'
   ].join('\n'));
+  fs.writeFileSync(dir + '/url', 'stub');
   fs.writeFileSync(dir + '/node', `#!/bin/sh
     if [ -n "$UPLOAD_PASSWORD$APPLE_PASS" ]; then echo leaked >> events; fi
     echo "$* $RUN_ONCE $ANALYSER_DATABASE_URL_FILE $ANALYSER_DATABASE_CA_FILE $ANALYSER_DATABASE_CERT_FILE" >> events
   `, { mode: 0o755 });
-  fs.writeFileSync(dir + '/sleep', `#!/bin/sh
-    echo "sleep $1" >> events
-    printf '%s\\n0\\n' "$(date +%Y-%m-%d)" > daily-download-bytes.txt
-  `, { mode: 0o755 });
-  const result = require('node:child_process').spawnSync('bash', ['-c',
-    'printf "%s\\n1\\n" "$(date +%Y-%m-%d)" > daily-download-bytes.txt && bash processQueue.sh'
-  ], { cwd: dir, env: { PATH: dir + ':' + process.env.PATH }, timeout: 5000, encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(fs.readFileSync(dir + '/events', 'utf8').trim().split('\n'), [
-    'sleep 1801',
-    'postgresQueue.js 1 /url /ca /cert'
-  ]);
+  const { spawnSync } = require('node:child_process');
+  const run = (extra = {}) => spawnSync('bash', ['processQueue.sh'], {
+    cwd: dir, env: { PATH: dir + ':' + process.env.PATH, RUN_ONCE: '1', ...extra }, timeout: 5000, encoding: 'utf8'
+  });
+  assert.match(run({ ONLY_APP_ID: 'com.example.test' }).stderr, /retired/);
+  assert.equal(run().status, 0);
+  assert.equal(fs.readFileSync(dir + '/events', 'utf8').trim(), 'postgresQueue.js 1 ./url /ca /cert');
+  fs.writeFileSync(dir + '/events', '');
+  const counter = dir + '/daily-download-bytes.txt';
+  fs.writeFileSync(counter, fs.readFileSync(counter, 'utf8').replace(/\n0\n$/, '\n1\n'));
+  const capped = run();
+  assert.equal(capped.status, 1);
+  assert.match(capped.stdout, /Daily download limit reached/);
+  fs.unlinkSync(dir + '/url');
+  assert.match(run().stderr, /ANALYSER_DATABASE_URL_FILE/);
+  assert.equal(fs.readFileSync(dir + '/events', 'utf8'), '');
 });

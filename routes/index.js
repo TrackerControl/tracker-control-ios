@@ -772,24 +772,6 @@ function renderLookup(kind) {
 router.get('/tracker/:slug', renderLookup('tracker'));
 router.get('/company/:slug', renderLookup('company'));
 
-// serve next task to analyser
-router.get('/queue', asyncHandler(async (req, res) => {
-  const requestedAppId = req.query.appId || null;
-  if (requestedAppId && !isValidAppId(requestedAppId))
-    return res.status(400).send('Please provide a valid App Store bundle ID.');
-
-  let app = await Apps.nextApp(requestedAppId);
-  console.log(app ? app.appid : null);
-
-  if (!app)
-    return res.send();
-
-  // Keep the body as the bundle ID for deployed analysers while newer
-  // clients carry the per-assignment token in a separate header.
-  res.set('X-Analysis-Claim-Token', app.analysis_claim_token);
-  res.send(app.appid);
-}));
-
 // upload analysis results
 router.post('/uploadAnalysis', asyncHandler(async (req, res) => {
   if (!req.query.appId || !req.query.analysisVersion)
@@ -983,7 +965,6 @@ router.get('/robots.txt', (req, res) => {
     'Allow: /',
     'Disallow: /search',
     'Disallow: /request/',
-    'Disallow: /queue',
     'Disallow: /healthz',
     '',
     `Sitemap: ${siteBaseUrl(req)}/sitemap.xml`,

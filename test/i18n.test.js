@@ -36,7 +36,7 @@ test('language links preserve path and existing query parameters', () => {
 test('only public website routes may be stripped from /da', () => {
   assert.equal(isPublicLocalizedPath('/da', 'GET'), true);
   assert.equal(isPublicLocalizedPath('/da/analysis/com.example.app', 'POST'), true);
-  for (const path of ['/da/queue', '/da/uploadAnalysis', '/da/reportAnalysisFailure', '/da/healthz', '/da/sitemap.xml', '/da/robots.txt', '/da/assets/app.css'])
+  for (const path of ['/da/uploadAnalysis', '/da/reportAnalysisFailure', '/da/healthz', '/da/sitemap.xml', '/da/robots.txt', '/da/assets/app.css'])
     assert.equal(isPublicLocalizedPath(path, 'GET'), false, path);
 });
 
