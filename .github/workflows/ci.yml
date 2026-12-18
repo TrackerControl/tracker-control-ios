@@ -8,6 +8,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: local-test
+          POSTGRES_DB: queue_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,4 +28,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+        env:
+          QUEUE_TEST_DATABASE_URL: postgres://postgres:local-test@localhost:5432/queue_test
       - run: npm audit --omit=dev

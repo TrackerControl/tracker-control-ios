@@ -30,8 +30,6 @@ const APPS_PER_PAGE = 50;
 const MAX_SITEMAP_URLS = 50000;
 const MAX_SITEMAP_BYTES = 50 * 1024 * 1024;
 
-let lastPing = 0; // unix timestamp
-
 function requireValidAppId(req, res, next) {
   if (!isValidAppId(req.params.appId))
     return renderPublicError(res, 400, 'Please provide a valid App Store bundle ID.');
@@ -63,12 +61,6 @@ function redirectPublic(res, status, path) {
   const local = res.locals.localUrl || ((value) => value);
   return res.redirect(status, local(path));
 }
-
-// ping from analyser in past hour?
-router.use(function (req, res, next) {
-  res.locals.analyserOnline = lastPing > Date.now() - 1000*60*60;
-  next();
-});
 
 function thirdPartyTrackerNames(analysis) {
   return analysis && analysis.trackers
@@ -439,11 +431,6 @@ router.get('/healthz', asyncHandler(async (req, res) => {
   }
 }));
 
-router.get('/healthz/analyser', (req, res) => {
-  const online = lastPing > Date.now() - 1000*60*60;
-  res.status(online ? 200 : 503).json({ ok: online });
-});
-
 // Searching is a GET so that a Cloudflare Managed Challenge on this path can
 // render its interstitial and replay the request afterwards. Challenges cannot
 // do that for a POST body, and pre-clearance covers the analysis request POST.
@@ -785,31 +772,6 @@ function renderLookup(kind) {
 router.get('/tracker/:slug', renderLookup('tracker'));
 router.get('/company/:slug', renderLookup('company'));
 
-// serve next task to analyser
-router.get('/queue', asyncHandler(async (req, res) => {
-  const requestedAppId = req.query.appId || null;
-  if (requestedAppId && !isValidAppId(requestedAppId))
-    return res.status(400).send('Please provide a valid App Store bundle ID.');
-
-  let app = await Apps.nextApp(requestedAppId);
-  console.log(app ? app.appid : null);
-
-  if (!app)
-    return res.send();
-
-  // Keep the body as the bundle ID for deployed analysers while newer
-  // clients carry the per-assignment token in a separate header.
-  res.set('X-Analysis-Claim-Token', app.analysis_claim_token);
-  res.send(app.appid);
-}));
-
-// enable analyser to report online status
-router.get('/ping', (req, res) => {
-    lastPing = Date.now();
-
-    res.send("online");
-});
-
 // upload analysis results
 router.post('/uploadAnalysis', asyncHandler(async (req, res) => {
   if (!req.query.appId || !req.query.analysisVersion)
@@ -1003,8 +965,6 @@ router.get('/robots.txt', (req, res) => {
     'Allow: /',
     'Disallow: /search',
     'Disallow: /request/',
-    'Disallow: /queue',
-    'Disallow: /ping',
     'Disallow: /healthz',
     '',
     `Sitemap: ${siteBaseUrl(req)}/sitemap.xml`,

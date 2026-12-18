@@ -24,8 +24,12 @@ if (env == 'production') {
   }
 }
 
-// Server express HTTP server
 const port = process.env.PORT || 3000;
-const server = app.listen(port, '::', () => {
-  console.log(`Express is running on [::]:${server.address().port}`);
+require('./models/Apps').syncAnalyserPolicy().then(() => {
+  const server = app.listen(port, '::', () => {
+    console.log(`Express is running on [::]:${server.address().port}`);
+  });
+}).catch(error => {
+  console.error('Cannot initialise analyser scheduling policy:', error.code || error.name);
+  process.exit(1);
 });

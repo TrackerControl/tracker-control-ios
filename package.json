@@ -23,9 +23,9 @@
   "author": "",
   "license": "AGPLv3",
   "dependencies": {
-    "body-parser": "^1.20.8",
+    "body-parser": "^1.20.9",
     "dotenv": "^16.0.3",
-    "express": "^4.22.2",
+    "express": "^4.22.3",
     "express-rate-limit": "^6.7.0",
     "express-validator": "^7.2.1",
     "helmet": "^5.1.1",
@@ -37,7 +37,7 @@
   },
   "overrides": {
     "express": {
-      "qs": "6.16.0"
+      "qs": "6.16.1"
     }
   }
 }

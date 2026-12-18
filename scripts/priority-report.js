@@ -153,7 +153,7 @@ async function main() {
   console.log(`Stale policy: analysisversion != ${currentAnalysisVersion} or analysed older than ${staleAnalysisDays} days`);
   console.log(`Processing timeout: ${processingTimeoutMinutes} minutes`);
 
-  printSection('Top apps /queue will analyse next', nextApps.rows, 'queue_date');
+  printSection('Top apps due for analysis', nextApps.rows, 'queue_date');
   printSection('Top failed apps to retry', failed.rows, 'analysed');
 
   await client.end();
