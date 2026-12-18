@@ -787,9 +787,6 @@ process_app()
 if [ -n "$ONLY_APP_ID" ]; then
 	reset_daily_counter
 
-	echo "Reporting online status apps to install"
-	curl -s -K "$curl_auth_config" "$SERVER/ping"
-
 	if ! check_daily_limit; then
 		exit 1
 	fi
@@ -817,42 +814,20 @@ postgres_queue()
 		ANALYSER_DATABASE_URL_FILE="$ANALYSER_DATABASE_URL_FILE" \
 		ANALYSER_DATABASE_CA_FILE="${ANALYSER_DATABASE_CA_FILE:-}" \
 		ANALYSER_DATABASE_CERT_FILE="${ANALYSER_DATABASE_CERT_FILE:-}" \
-		node postgresQueue.js "$@"
-}
-
-# Keep the analyser visible even during a full day at the download limit.
-# A failed check-in must never shorten the pause or claim a job.
-pause_queue()
-{
-	local remaining="$CIRCUIT_BREAKER_SLEEP" interval
-	if [ -z "${ANALYSER_DATABASE_URL_FILE:-}" ]; then
-		sleep "$remaining"
-		return
-	fi
-	while [ "$remaining" -gt 0 ]; do
-		postgres_queue --heartbeat || echo "Database heartbeat failed." >&2
-		interval=$((remaining > 900 ? 900 : remaining))
-		sleep "$interval"
-		remaining=$((remaining - interval))
-	done
+		node postgresQueue.js
 }
 
 while true; do
 	reset_daily_counter
 
-	if [ -z "${ANALYSER_DATABASE_URL_FILE:-}" ]; then
-		echo "Reporting online status apps to install"
-		curl -s -K "$curl_auth_config" "$SERVER/ping"
-	fi
-
 	if ! check_daily_limit; then
-		pause_queue
+		sleep "$CIRCUIT_BREAKER_SLEEP"
 		continue
 	fi
 
 	if [ "$consecutive_failures" -ge "$CONSECUTIVE_FAILURE_LIMIT" ]; then
 		echo "Circuit breaker tripped after $consecutive_failures consecutive failures. Sleeping for $CIRCUIT_BREAKER_SLEEP seconds."
-		pause_queue
+		sleep "$CIRCUIT_BREAKER_SLEEP"
 		consecutive_failures=0
 		continue
 	fi

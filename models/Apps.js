@@ -272,13 +272,6 @@ async function addAppAndStorefront(appId, details) {
 
 const nextApp = (requestedAppId = null) => claimAnalysis(pool, requestedAppId);
 
-async function analyserOnline() {
-    const result = await pool.query(
-        "SELECT 1 FROM public.analyser_heartbeat WHERE seen_at > now() - interval '1 hour'"
-    );
-    return result.rowCount > 0;
-}
-
 const updateAnalysisWithClient = async (client, appId, analysis, analysisVersion, claimToken) => {
     if (!isValidAppId(appId)) throw new TypeError('Invalid App Store bundle ID');
     if (!isValidAnalysisClaimToken(claimToken)) throw new TypeError('Invalid analysis claim token');
@@ -444,7 +437,6 @@ module.exports = {
     addApp,
     nextApp,
     syncAnalyserPolicy: () => syncAnalyserPolicy(pool),
-    analyserOnline,
     updateAnalysis,
     getAllApps,
     getSiteDataSignature,

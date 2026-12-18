@@ -88,7 +88,7 @@ test('a skip predicate lets the authenticated analyser reach the origin directly
 test('health checks stay reachable and an unset secret disables the gate', () => {
   const options = { secret: 'shared-secret' };
 
-  for (const path of ['/healthz', '/healthz/', '/healthz/analyser', '/HEALTHZ']) {
+  for (const path of ['/healthz', '/healthz/', '/HEALTHZ']) {
     assert.equal(runGate(fakeRequest({ path }), options).nextCalled, true, path);
   }
 

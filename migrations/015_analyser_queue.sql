@@ -47,18 +47,6 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION public.claim_next_analysis() FROM PUBLIC;
 
-CREATE TABLE public.analyser_heartbeat (
-    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    seen_at timestamptz NOT NULL
-);
-
-CREATE FUNCTION public.analyser_check_in() RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-    INSERT INTO public.analyser_heartbeat (seen_at) VALUES (now())
-    ON CONFLICT (singleton) DO UPDATE SET seen_at = excluded.seen_at;
-$$;
-REVOKE ALL ON FUNCTION public.analyser_check_in() FROM PUBLIC;
-
 -- Notifications are public within the database. Send no IDs or claim tokens.
 CREATE FUNCTION public.wake_analyser() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

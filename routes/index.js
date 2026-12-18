@@ -30,8 +30,6 @@ const APPS_PER_PAGE = 50;
 const MAX_SITEMAP_URLS = 50000;
 const MAX_SITEMAP_BYTES = 50 * 1024 * 1024;
 
-let lastPing = 0; // unix timestamp
-
 function requireValidAppId(req, res, next) {
   if (!isValidAppId(req.params.appId))
     return renderPublicError(res, 400, 'Please provide a valid App Store bundle ID.');
@@ -62,18 +60,6 @@ function renderAnalysisRequest(res, appId, { status = 200, error = null } = {}) 
 function redirectPublic(res, status, path) {
   const local = res.locals.localUrl || ((value) => value);
   return res.redirect(status, local(path));
-}
-
-// Legacy HTTP analysers ping this process. A direct analyser can outlive
-// the web process, so check its durable heartbeat only on relevant pages.
-async function analyserOnline() {
-  if (lastPing > Date.now() - 3600000) return true;
-  try {
-    return await Apps.analyserOnline();
-  } catch (error) {
-    console.error('Analyser heartbeat unavailable:', error.code);
-    return false;
-  }
 }
 
 function thirdPartyTrackerNames(analysis) {
@@ -445,11 +431,6 @@ router.get('/healthz', asyncHandler(async (req, res) => {
   }
 }));
 
-router.get('/healthz/analyser', asyncHandler(async (req, res) => {
-  const online = await analyserOnline();
-  res.status(online ? 200 : 503).json({ ok: online });
-}));
-
 // Searching is a GET so that a Cloudflare Managed Challenge on this path can
 // render its interstitial and replay the request afterwards. Challenges cannot
 // do that for a POST body, and pre-clearance covers the analysis request POST.
@@ -605,7 +586,6 @@ router.get('/analysis/:appId', requireValidAppId, asyncHandler(async (req, res) 
 
   res.render('form', {
     title: displayTitle,
-    analyserOnline: app.analysis ? undefined : await analyserOnline(),
     data: req.body,
     app: app,
     trackerNameToExodus: trackerNameToExodus,
@@ -810,13 +790,6 @@ router.get('/queue', asyncHandler(async (req, res) => {
   res.send(app.appid);
 }));
 
-// enable analyser to report online status
-router.get('/ping', (req, res) => {
-    lastPing = Date.now();
-
-    res.send("online");
-});
-
 // upload analysis results
 router.post('/uploadAnalysis', asyncHandler(async (req, res) => {
   if (!req.query.appId || !req.query.analysisVersion)
@@ -1011,7 +984,6 @@ router.get('/robots.txt', (req, res) => {
     'Disallow: /search',
     'Disallow: /request/',
     'Disallow: /queue',
-    'Disallow: /ping',
     'Disallow: /healthz',
     '',
     `Sitemap: ${siteBaseUrl(req)}/sitemap.xml`,

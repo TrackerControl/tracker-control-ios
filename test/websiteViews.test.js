@@ -115,7 +115,7 @@ test('production templates preserve the principal page states and data', () => {
   assert.match(success, /Camera/);
   assert.match(success, /href="\/tracker\/acme-analytics"/);
   assert.match(success, /href="\/company\/acme-corp"/);
-  assert.doesNotMatch(render('form.pug', { ...reportBase, analyserOnline: true }), /analysis-pending\.js/);
+  assert.doesNotMatch(render('form.pug', { ...reportBase }), /analysis-pending\.js/);
 
   const noTrackers = render('form.pug', {
     ...reportBase,
@@ -145,7 +145,7 @@ test('production templates preserve the principal page states and data', () => {
   assert.match(failed, /Analysis failed/);
   assert.doesNotMatch(failed, /Tracking software/);
   assert.doesNotMatch(failed, /Acme Analytics/);
-  assert.doesNotMatch(render('form.pug', { ...reportBase, app: { ...reportBase.app, analysis: { success: false } }, analyserOnline: true }), /analysis-pending\.js/);
+  assert.doesNotMatch(render('form.pug', { ...reportBase, app: { ...reportBase.app, analysis: { success: false } } }), /analysis-pending\.js/);
 
   const pendingData = {
     app: {
@@ -154,38 +154,52 @@ test('production templates preserve the principal page states and data', () => {
       queueCount: 0
     }
   };
-  const pending = render('form.pug', { ...pendingData, analyserOnline: false });
+  const pending = render('form.pug', pendingData);
   assert.match(pending, /Awaiting analysis/);
   assert.match(pending, /next in the analysis queue/);
-  assert.match(pending, /currently offline/);
   assert.match(pending, /Queue-time version/);
-  assert.doesNotMatch(pending, /analysis-pending\.js|pending-analysis__progress/);
+  assert.match(pending, /pending-analysis__progress/);
+  assert.match(pending, /refreshes automatically for up to five minutes/);
+  assert.match(pending, /analysis-pending\.js/);
+  assert.doesNotMatch(pending, /currently offline/);
 
-  const pendingOnline = render('form.pug', { ...pendingData, analyserOnline: true });
-  assert.match(pendingOnline, /<progress[^>]*pending-analysis__progress[^>]*>/);
-  assert.match(pendingOnline, /refreshes automatically/);
-  assert.match(pendingOnline, /src="\/js\/analysis-pending\.js"/);
-  assert.doesNotMatch(pendingOnline, /currently offline/);
-
-  const pendingDanish = render('form.pug', { ...pendingData, analyserOnline: true, locale: 'da', t: createTranslator('da') });
+  const pendingDanish = render('form.pug', { ...pendingData, locale: 'da', t: createTranslator('da') });
   assert.match(pendingDanish, /Denne side opdateres automatisk/);
 });
 
 test('pending analysis script schedules a fresh report request', () => {
   const script = fs.readFileSync(path.join(__dirname, '..', 'public/js/analysis-pending.js'), 'utf8');
-  let refresh;
-  let interval;
+  let now = 1000;
   let reloads = 0;
-  vm.runInNewContext(script, {
-    window: {
-      setTimeout(callback, milliseconds) { refresh = callback; interval = milliseconds; },
-      location: { reload() { reloads += 1; } }
-    }
-  });
-  assert.equal(interval, 30000);
-  assert.equal(reloads, 0);
-  refresh();
-  assert.equal(reloads, 1);
+  const history = { state: { existing: 1 }, replaceState(state) { this.state = state; } };
+  function renderPending() {
+    const notice = { hidden: true };
+    let refresh;
+    vm.runInNewContext(script, {
+      Date: { now: () => now },
+      document: { querySelector: () => notice },
+      window: {
+        history,
+        setTimeout(callback, ms) { refresh = callback; assert.equal(ms, 30000); },
+        location: { reload() { reloads++; } }
+      }
+    });
+    assert.equal(notice.hidden, !refresh);
+    return refresh;
+  }
+  for (let i = 0; i < 10; i++) {
+    const refresh = renderPending();
+    now += 30000;
+    refresh();
+  }
+  assert.equal(reloads, 10);
+  assert.equal(history.state.existing, 1);
+  assert.equal(renderPending(), undefined);
+  history.state = null;
+  const delayed = renderPending();
+  now += 310000;
+  delayed();
+  assert.equal(reloads, 10);
 });
 
 test('search, directory, lookup, statistics, about, request and error states render safely', () => {

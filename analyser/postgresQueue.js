@@ -43,7 +43,7 @@ function connectionOptions(file, caFile, certFile) {
 // A wake only means "check again". Return to Bash to recheck download limits
 // before claiming. LISTEN commits before the claim so no enqueue can slip
 // between an empty result and going to sleep.
-async function claimOrWait(client, { waitMs = 15 * 60 * 1000, heartbeatOnly = false } = {}) {
+async function claimOrWait(client, { waitMs = 15 * 60 * 1000 } = {}) {
   let wake;
   const event = new Promise(resolve => { wake = resolve; });
   const disconnected = () => wake('disconnect');
@@ -55,9 +55,7 @@ async function claimOrWait(client, { waitMs = 15 * 60 * 1000, heartbeatOnly = fa
   let timer;
   try {
     await client.connect();
-    if (!heartbeatOnly && waitMs) await client.query('LISTEN analysis_queued');
-    await client.query('SELECT public.analyser_check_in()');
-    if (heartbeatOnly) return null;
+    if (waitMs) await client.query('LISTEN analysis_queued');
     const { rows } = await client.query('SELECT * FROM public.claim_next_analysis()');
     if (rows.length) return rows[0];
     if (waitMs) {
@@ -78,8 +76,7 @@ async function main() {
     process.env.ANALYSER_DATABASE_CERT_FILE
   );
   const row = await claimOrWait(new Client(options), {
-    waitMs: process.env.RUN_ONCE === '1' ? 0 : undefined,
-    heartbeatOnly: process.argv[2] === '--heartbeat'
+    waitMs: process.env.RUN_ONCE === '1' ? 0 : undefined
   });
   if (!row) return;
   if (!isValidAppId(row.appid) || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(row.analysis_claim_token)) {

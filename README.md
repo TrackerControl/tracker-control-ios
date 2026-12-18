@@ -263,7 +263,6 @@ For maintenance, use `sudo bash /opt/tracker-control-ios/scripts/manage-raspi-ip
 The website exposes analyser endpoints:
 
 - `GET /queue` returns the next app to process in the response body and its one-use assignment token in the `X-Analysis-Claim-Token` response header.
-- `GET /ping` marks the analyser online.
 - `POST /uploadAnalysis` stores successful analysis results when sent with the assignment's `X-Analysis-Claim-Token` header.
 - `POST /reportAnalysisFailure` stores failed analysis results when sent with the assignment's `X-Analysis-Claim-Token` header.
 
@@ -281,10 +280,7 @@ The claim-token migration deliberately requeues every in-flight assignment that 
 
 The `/queue` response body remains a plain bundle ID, but older analyser scripts do not return the required claim header. Their completion requests will be rejected and must not remain running after the migration. Any interrupted work is safely available to the updated analysers because the migration requeues it.
 
-Health checks:
-
-- `GET /healthz` returns `200` when the website can reach PostgreSQL.
-- `GET /healthz/analyser` returns `200` when the analyser has pinged in the last hour.
+`GET /healthz` returns `200` when the website can reach PostgreSQL.
 
 Useful maintenance commands:
 
@@ -345,20 +341,20 @@ This project is licensed under AGPLv3.
 
 ## Optional direct PostgreSQL analyser queue
 
-Use this when keeping Postgres awake is acceptable and the website should be able to sleep. An idle analyser uses a dedicated session with `LISTEN analysis_queued`. A committed queue insert or requeue wakes it immediately. Every 15 minutes it reconnects, records its heartbeat and checks again for expired claims, stale results and missed notifications. Failed connections retry after 30 seconds. A listener may keep the database running and public TCP traffic may incur egress charges.
+Use this when keeping Postgres awake is acceptable and the website should be able to sleep. An idle analyser uses a dedicated session with `LISTEN analysis_queued`. A committed queue insert or requeue wakes it immediately. Every 15 minutes it reconnects and checks again for expired claims, stale results and missed notifications. Failed connections retry after 30 seconds. A listener may keep the database running and public TCP traffic may incur egress charges.
 
 The ordinary loop still checks daily limits and the circuit breaker before taking work. Both queue transports use the same atomic claim operation. Results and failures still go over HTTPS for validation, history and cache invalidation. The manual `ONLY_APP_ID` reset path continues to require its existing administrative setup. Do not give the service account owner credentials for that operation.
 
 ### Rollout
 
 1. Deploy the website first. Run `node scripts/migrate.js` and start the web service. Migration 015 requires PostgreSQL 13+ and the public schema. The web process publishes its scheduling policy before accepting requests. Both transports use that policy. Running migrations alone leaves it unchanged. Keep the analyser version aligned with the website. Use the same database owner for migrations and the web process.
-2. As the database owner, create a dedicated login in the application database. Set its password interactively with psql. Check that the login inherits no other roles or public table access. Grant only the two no-argument functions.
+2. As the database owner, create a dedicated login in the application database. Set its password interactively with psql. Check that the login inherits no other roles or public table access. Grant only the no-argument claim function.
 
 ```sql
 CREATE ROLE tracker_analyser LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
 \password tracker_analyser
 GRANT USAGE ON SCHEMA public TO tracker_analyser;
-GRANT EXECUTE ON FUNCTION public.claim_next_analysis(), public.analyser_check_in() TO tracker_analyser;
+GRANT EXECUTE ON FUNCTION public.claim_next_analysis() TO tracker_analyser;
 ```
 
 3. Use a session-capable PostgreSQL endpoint reachable from the Pi. Keep secrets outside the checkout. Create a file readable only by the analyser user (mode 0600) containing a single URL of the form `postgresql://tracker_analyser:URL_ENCODED_PASSWORD@HOST:PORT/DATABASE`, without query parameters. Keep `SERVER` and `UPLOAD_PASSWORD` for completion requests.
@@ -371,6 +367,6 @@ ANALYSER_DATABASE_CA_FILE=/etc/tracker-ios/ca.crt
 ANALYSER_DATABASE_CERT_FILE=/etc/tracker-ios/server.crt
 ```
 
-6. After any current job completes, restart `tracker-control-ios-analyser`. Verify `/healthz/analyser` returns 200, idle HTTP polling ceases and a newly queued app completes. During download-limit and circuit-breaker pauses, the Pi checks in every 15 minutes without claiming work. A heartbeat expires after one hour. Roll back by clearing `ANALYSER_DATABASE_URL_FILE` and restarting between jobs. Leave the migration in place for the web endpoint.
+6. After any current job completes, restart `tracker-control-ios-analyser`. Verify idle HTTP polling ceases and a newly queued app completes. Roll back by clearing `ANALYSER_DATABASE_URL_FILE` and restarting between jobs. Leave the migration in place for the web endpoint.
 
 For integration tests, set `QUEUE_TEST_DATABASE_URL` to an **empty disposable database** with permission to create roles, then run `node --test test/postgresQueue.test.js`. The test applies all migrations and creates a test role. CI uses an ephemeral PostgreSQL service.
