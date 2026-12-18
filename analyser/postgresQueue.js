@@ -36,6 +36,7 @@ function connectionOptions(file, caFile, certFile) {
     user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
     ssl,
     connectionTimeoutMillis: 15000, query_timeout: 30000, keepAlive: true,
+    keepAliveInitialDelayMillis: 45000,
     application_name: 'tracker-control-ios-analyser'
   };
 }
@@ -43,7 +44,9 @@ function connectionOptions(file, caFile, certFile) {
 // A wake only means "check again". Return to Bash to recheck download limits
 // before claiming. LISTEN commits before the claim so no enqueue can slip
 // between an empty result and going to sleep.
-async function claimOrWait(client, { waitMs = 86400000 } = {}) {
+// A router or proxy can silently discard a session without an end event.
+const MAX_LISTEN_MS = 15 * 60 * 1000;
+async function claimOrWait(client, { waitMs = MAX_LISTEN_MS } = {}) {
   let wake;
   const event = new Promise(resolve => { wake = resolve; });
   const disconnected = () => wake('disconnect');
@@ -62,12 +65,15 @@ async function claimOrWait(client, { waitMs = 86400000 } = {}) {
     if (waitMs) {
       const seconds = assignment.wait_seconds;
       if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86400) throw new Error('Invalid queue deadline');
-      timer = setTimeout(() => wake('timeout'), Math.min(waitMs, seconds * 1000));
+      timer = setTimeout(() => wake('timeout'), Math.min(MAX_LISTEN_MS, waitMs, seconds * 1000));
       if (await event === 'disconnect') throw new Error('Listener disconnected');
     }
     return null;
   } finally {
     clearTimeout(timer);
+    // Bound the TLS shutdown too if the peer has vanished silently.
+    const socket = client.connection?.stream;
+    if (socket) socket.setTimeout(5000, () => socket.destroy());
     await client.end();
   }
 }

@@ -33,12 +33,20 @@ test('one shot never waits and periodic checks bound missed notifications', asyn
   }
 });
 
-test('uses the database deadline before the daily safety check', async t => {
+test('uses an earlier database deadline before the reconnect limit', async t => {
   const client = new Stub();
   client.delay = 73;
   const timeout = t.mock.method(global, 'setTimeout', callback => { callback(); });
   assert.equal(await claimOrWait(client), null);
   assert.equal(timeout.mock.calls[0].arguments[1], 73000);
+});
+
+test('a silent listener is recycled after 15 minutes even with a day-long deadline', async t => {
+  const client = new Stub();
+  const timeout = t.mock.method(global, 'setTimeout', callback => { callback(); });
+  assert.equal(await claimOrWait(client), null);
+  assert.equal(timeout.mock.calls[0].arguments[1], 900000);
+  assert.ok(client.closed);
 });
 
 test('connection loss releases the listener for a fresh attempt', async () => {
@@ -145,6 +153,8 @@ test('database credentials cannot disable TLS and pinning requires the exact lea
   fs.writeFileSync(file, base);
   const opts = connectionOptions(file);
   assert.equal(opts.password, 'encoded@password');
+  assert.equal(opts.keepAlive, true);
+  assert.equal(opts.keepAliveInitialDelayMillis, 45000);
   assert.equal(opts.ssl.rejectUnauthorized, true);
   assert.equal(opts.ssl.checkServerIdentity('localhost', { subject: { CN: 'localhost' } }).code,
     'ERR_TLS_CERT_ALTNAME_INVALID');

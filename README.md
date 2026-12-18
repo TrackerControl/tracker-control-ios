@@ -332,7 +332,7 @@ This project is licensed under AGPLv3.
 
 ## PostgreSQL analyser queue
 
-The analyser uses a dedicated PostgreSQL session with `LISTEN analysis_queued`. It subscribes before trying to claim a job. When the queue is empty, the database returns the time until the next stale result, retry or expired lease, capped at one day. Committed queue changes and scheduling policy changes wake the listener sooner. Failed connections retry after 30 seconds. A listener may keep the database running and public TCP traffic may incur egress charges.
+The analyser uses a dedicated PostgreSQL session with `LISTEN analysis_queued`. It subscribes before trying to claim a job. When the queue is empty, the database returns the time until the next stale result, retry or expired lease, capped at one day. The Pi requests TCP keepalives after 45 seconds of inactivity and reconnects at least every 15 minutes while idle to recover from silently dropped sessions. These checks only reach PostgreSQL. Committed queue changes and scheduling policy changes wake the listener sooner. Failed connections retry after 30 seconds. A listener may keep the database running and public TCP traffic may incur egress charges.
 
 The analyser checks download limits and the circuit breaker before each claim. The claim function returns a bundle ID and one-use token. Results and failures go over HTTPS for validation, history and cache invalidation.
 
