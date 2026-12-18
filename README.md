@@ -342,3 +342,35 @@ The `Update Exodus trackers` workflow runs it monthly and opens a PR when someth
 ## License
 
 This project is licensed under AGPLv3.
+
+## Optional direct PostgreSQL analyser queue
+
+Use this when keeping Postgres awake is acceptable and the website should be able to sleep. An idle analyser uses a dedicated session with `LISTEN analysis_queued`. A committed queue insert or requeue wakes it immediately. Every 15 minutes it reconnects, records its heartbeat and checks again for expired claims, stale results and missed notifications. Failed connections retry after 30 seconds. A listener may keep the database running and public TCP traffic may incur egress charges.
+
+The ordinary loop still checks daily limits and the circuit breaker before taking work. Both queue transports use the same atomic claim operation. Results and failures still go over HTTPS for validation, history and cache invalidation. The manual `ONLY_APP_ID` reset path continues to require its existing administrative setup. Do not give the service account owner credentials for that operation.
+
+### Rollout
+
+1. Deploy the website first. Run `node scripts/migrate.js` with the web service's scheduling settings, as on normal startup. Migration 015 requires PostgreSQL 13+ and the public schema. The migration runner refreshes the scheduling policy. Keep the analyser version aligned with the website. Use the same database owner for migrations and the web process.
+2. As the database owner, create a dedicated login in the application database. Set its password interactively with psql. Check that the login inherits no other roles or public table access. Grant only the two no-argument functions.
+
+```sql
+CREATE ROLE tracker_analyser LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+\password tracker_analyser
+GRANT USAGE ON SCHEMA public TO tracker_analyser;
+GRANT EXECUTE ON FUNCTION public.claim_next_analysis(), public.analyser_check_in() TO tracker_analyser;
+```
+
+3. Use a session-capable PostgreSQL endpoint reachable from the Pi. Keep secrets outside the checkout. Create a file readable only by the analyser user (mode 0600) containing a single URL of the form `postgresql://tracker_analyser:URL_ENCODED_PASSWORD@HOST:PORT/DATABASE`, without query parameters. Keep `SERVER` and `UPLOAD_PASSWORD` for completion requests.
+4. Verify TLS using the normal trust store or provide the cluster CA. For a Railway proxy serving a certificate for `localhost`, obtain both public certificates through the trusted database administration channel (check the server's `ssl_ca_file` and `ssl_cert_file`). Never copy private keys. Set both certificate paths below. The CA validates the chain and the pinned leaf replaces the hostname check. Refresh the pin on certificate rotation. Do not trust a certificate collected solely from an unauthenticated connection.
+5. Update the Pi checkout including `analyser/postgresQueue.js` and the existing Node dependencies. Set the following in `analyser/.env`, omitting certificate settings that do not apply.
+
+```sh
+ANALYSER_DATABASE_URL_FILE=/etc/tracker-ios/queue.url
+ANALYSER_DATABASE_CA_FILE=/etc/tracker-ios/ca.crt
+ANALYSER_DATABASE_CERT_FILE=/etc/tracker-ios/server.crt
+```
+
+6. After any current job completes, restart `tracker-control-ios-analyser`. Verify `/healthz/analyser` returns 200, idle HTTP polling ceases and a newly queued app completes. A heartbeat expires after one hour. Roll back by clearing `ANALYSER_DATABASE_URL_FILE` and restarting between jobs. Leave the migration in place for the web endpoint.
+
+For integration tests, set `QUEUE_TEST_DATABASE_URL` to an **empty disposable database** with permission to create roles, then run `node --test test/postgresQueue.test.js`. The test applies all migrations and creates a test role. CI uses an ephemeral PostgreSQL service.

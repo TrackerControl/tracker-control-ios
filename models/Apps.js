@@ -1,5 +1,5 @@
 const { Pool } = require('pg');
-const crypto = require('crypto');
+const { claimAnalysis } = require('../lib/claimAnalysis');
 const {
     APP_ID_PATTERN_SOURCE,
     MAX_APP_ID_LENGTH,
@@ -7,13 +7,6 @@ const {
     isSameAppId,
     appIdSqlPredicate
 } = require('../lib/appId');
-// index.js runs dotenv.config() before requiring this module (via server.js),
-// so process.env is already populated by the time analysisPolicy is read.
-const {
-    CURRENT_ANALYSIS_VERSION,
-    STALE_ANALYSIS_DAYS,
-    PROCESSING_TIMEOUT_MINUTES
-} = require('../lib/analysisPolicy');
 const pool = new Pool(
     process.env.DATABASE_URL
         ? { connectionString: process.env.DATABASE_URL }
@@ -277,96 +270,14 @@ async function addAppAndStorefront(appId, details) {
     }
 }
 
-const popularityExpression = `
-    CASE
-        WHEN details->>'reviews' ~ '^[0-9]+$' THEN (details->>'reviews')::integer
-        ELSE 0
-    END`;
+const nextApp = (requestedAppId = null) => claimAnalysis(pool, requestedAppId);
 
-const currentAnalysisVersion = CURRENT_ANALYSIS_VERSION;
-const staleAnalysisDays = STALE_ANALYSIS_DAYS;
-const processingTimeoutMinutes = PROCESSING_TIMEOUT_MINUTES;
-
-const nextApp = async (requestedAppId = null) => {
-    if (requestedAppId !== null && !isValidAppId(requestedAppId)) {
-        throw new TypeError('Invalid App Store bundle ID');
-    }
-
-    const claimToken = crypto.randomUUID();
-    const client = await pool.connect();
-    try {
-        await client.query('BEGIN');
-
-        // Candidate selection keys off the real status columns instead of the
-        // analysis JSON. The lock is non-destructive: we flip status to
-        // 'processing' and stamp processing_started, but leave the analysis
-        // payload alone so the last good result stays visible on the website
-        // while a refetch is in flight. History snapshots happen in
-        // updateAnalysis when the new result lands.
-        const candidate = await client.query(`
-            SELECT appid
-            FROM apps
-            WHERE ${appIdSqlPredicate(4, 5)}
-                AND ($6::text IS NULL OR lower(appid) = lower($6::text))
-                AND (
-                    status = 'queued'
-                    OR (
-                        status = 'processing'
-                        AND processing_started < NOW() - ($3::int * INTERVAL '1 minute')
-                    )
-                    OR (
-                        status = 'analysed'
-                        AND (
-                            analysisversion IS DISTINCT FROM $1
-                            OR analysed < NOW() - ($2::int * INTERVAL '1 day')
-                        )
-                    )
-                    OR (
-                        status = 'failed'
-                        AND failure_retryable
-                        AND (
-                            analysisversion IS DISTINCT FROM $1
-                            OR analysed < NOW() - ($2::int * INTERVAL '1 day')
-                        )
-                    )
-                )
-            ORDER BY ${popularityExpression} DESC, added ASC
-            LIMIT 1
-            FOR UPDATE SKIP LOCKED
-        `, [
-            currentAnalysisVersion,
-            staleAnalysisDays,
-            processingTimeoutMinutes,
-            APP_ID_PATTERN_SOURCE,
-            MAX_APP_ID_LENGTH,
-            requestedAppId
-        ]);
-
-        if (candidate.rowCount === 0) {
-            await client.query('COMMIT');
-            return null;
-        }
-
-        const result = await client.query(`
-            UPDATE apps
-            SET status = 'processing',
-                processing_started = NOW(),
-                analysis_claim_token = $2
-            WHERE appid = $1
-            RETURNING appid, analysis_claim_token
-        `, [candidate.rows[0].appid, claimToken]);
-
-        await client.query('COMMIT');
-
-        console.log('Processing started for app:', result.rows[0].appid);
-        return result.rows[0];
-    } catch (err) {
-        await client.query('ROLLBACK');
-        throw err;
-    } finally {
-        client.release();
-    }
-};
+async function analyserOnline() {
+    const result = await pool.query(
+        "SELECT 1 FROM public.analyser_heartbeat WHERE seen_at > now() - interval '1 hour'"
+    );
+    return result.rowCount > 0;
+}
 
 const updateAnalysisWithClient = async (client, appId, analysis, analysisVersion, claimToken) => {
     if (!isValidAppId(appId)) throw new TypeError('Invalid App Store bundle ID');
@@ -532,6 +443,7 @@ module.exports = {
     countAnalysed,
     addApp,
     nextApp,
+    analyserOnline,
     updateAnalysis,
     getAllApps,
     getSiteDataSignature,

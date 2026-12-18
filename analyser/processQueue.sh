@@ -412,7 +412,7 @@ report_analysis_failure()
 {
 	local appId="$1"
 	local claimToken="$2"
-	curl -sS --fail -K "$curl_auth_config" \
+	curl -sS --fail --retry 3 --retry-max-time 60 -K "$curl_auth_config" \
 		"$SERVER/reportAnalysisFailure?appId=$(urlencode "$appId")&analysisVersion=$(urlencode "$ANALYSIS_VERSION")" \
 		-H "X-Analysis-Claim-Token: $claimToken" \
 		--data-binary "@$log" -H "Content-Type: text/plain" > /dev/null
@@ -422,7 +422,7 @@ upload_analysis()
 {
 	local appId="$1"
 	local claimToken="$2"
-	curl -sS --fail -K "$curl_auth_config" \
+	curl -sS --fail --retry 3 --retry-max-time 60 -K "$curl_auth_config" \
 		"$SERVER/uploadAnalysis?appId=$(urlencode "$appId")&analysisVersion=$(urlencode "$ANALYSIS_VERSION")" \
 		-H "X-Analysis-Claim-Token: $claimToken" \
 		-d @"analysis/$appId.json" -H "Content-Type: application/json" > /dev/null
@@ -814,8 +814,10 @@ fi
 while true; do
 	reset_daily_counter
 
-	echo "Reporting online status apps to install"
-	curl -s -K "$curl_auth_config" "$SERVER/ping"
+	if [ -z "${ANALYSER_DATABASE_URL_FILE:-}" ]; then
+		echo "Reporting online status apps to install"
+		curl -s -K "$curl_auth_config" "$SERVER/ping"
+	fi
 
 	if ! check_daily_limit; then
 		sleep "$CIRCUIT_BREAKER_SLEEP"
@@ -830,7 +832,19 @@ while true; do
 	fi
 
 	echo "Fetching apps to install"
-	if ! fetch_queue_app "$SERVER/queue"; then
+	if [ -n "${ANALYSER_DATABASE_URL_FILE:-}" ]; then
+		if ! assignment=$(ANALYSER_DATABASE_URL_FILE="$ANALYSER_DATABASE_URL_FILE" RUN_ONCE="$RUN_ONCE" node postgresQueue.js); then
+			if [ "$RUN_ONCE" = "1" ]; then exit 1; fi
+			sleep 30
+			continue
+		fi
+		if [ -z "$assignment" ]; then
+			if [ "$RUN_ONCE" = "1" ]; then exit 0; fi
+			continue
+		fi
+		read -r appId claimToken <<< "$assignment"
+		unset assignment
+	elif ! fetch_queue_app "$SERVER/queue"; then
 		echo "Failed to fetch a queue assignment."
 		appId=""
 		claimToken=""

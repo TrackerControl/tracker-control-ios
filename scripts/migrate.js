@@ -61,6 +61,8 @@ async function runMigrations(client, migrationsDir, logger = console) {
         throw error;
       }
     }
+    // Refresh the schedule on each deployment, including environment-only changes.
+    if (files.includes('015_analyser_queue.sql')) await syncAnalyserPolicy(client);
   } finally {
     if (lockHeld) {
       logger.log('Releasing migration advisory lock');
@@ -90,6 +92,18 @@ async function main({
   } finally {
     await client.end();
   }
+}
+
+async function syncAnalyserPolicy(client) {
+  const policy = require('../lib/analysisPolicy');
+  await client.query(`
+    INSERT INTO public.analyser_policy (wanted_version, stale_days, timeout_minutes)
+    VALUES ($1, $2, $3)
+    ON CONFLICT (singleton) DO UPDATE SET
+      wanted_version = excluded.wanted_version,
+      stale_days = excluded.stale_days,
+      timeout_minutes = excluded.timeout_minutes
+  `, [policy.CURRENT_ANALYSIS_VERSION, policy.STALE_ANALYSIS_DAYS, policy.PROCESSING_TIMEOUT_MINUTES]);
 }
 
 if (require.main === module) {

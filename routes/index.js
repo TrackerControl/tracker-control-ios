@@ -64,11 +64,17 @@ function redirectPublic(res, status, path) {
   return res.redirect(status, local(path));
 }
 
-// ping from analyser in past hour?
-router.use(function (req, res, next) {
-  res.locals.analyserOnline = lastPing > Date.now() - 1000*60*60;
-  next();
-});
+// Legacy HTTP analysers ping this process. A direct analyser can outlive
+// the web process, so check its durable heartbeat only on relevant pages.
+async function analyserOnline() {
+  if (lastPing > Date.now() - 3600000) return true;
+  try {
+    return await Apps.analyserOnline();
+  } catch (error) {
+    console.error('Analyser heartbeat unavailable:', error.code);
+    return false;
+  }
+}
 
 function thirdPartyTrackerNames(analysis) {
   return analysis && analysis.trackers
@@ -439,10 +445,10 @@ router.get('/healthz', asyncHandler(async (req, res) => {
   }
 }));
 
-router.get('/healthz/analyser', (req, res) => {
-  const online = lastPing > Date.now() - 1000*60*60;
+router.get('/healthz/analyser', asyncHandler(async (req, res) => {
+  const online = await analyserOnline();
   res.status(online ? 200 : 503).json({ ok: online });
-});
+}));
 
 // Searching is a GET so that a Cloudflare Managed Challenge on this path can
 // render its interstitial and replay the request afterwards. Challenges cannot
@@ -599,6 +605,7 @@ router.get('/analysis/:appId', requireValidAppId, asyncHandler(async (req, res) 
 
   res.render('form', {
     title: displayTitle,
+    analyserOnline: app.analysis ? undefined : await analyserOnline(),
     data: req.body,
     app: app,
     trackerNameToExodus: trackerNameToExodus,
