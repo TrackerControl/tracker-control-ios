@@ -84,6 +84,7 @@ test('an uploaded analysis purges the pages it changed', async (t) => {
       'https://example.test/analysis/com.example.app',
       'https://example.test/da/analysis/com.example.app',
       'https://example.test/',
+      'https://example.test/da',
       'https://example.test/da/',
       'https://example.test/statistics',
       'https://example.test/da/statistics',

@@ -173,7 +173,9 @@ test('search is a GET so a Cloudflare challenge can replay it', async () => {
   }
 });
 
-test('Danish pages use stable /da URLs and public HTML stays cacheable', async () => {
+test('Danish pages use stable /da URLs and public HTML stays cacheable', async t => {
+  t.mock.method(Apps, 'getSiteDataSignature', async () => ({ appCount: 0 }));
+  t.mock.method(Apps, 'getAllApps', async () => []);
   await withServer(async (base) => {
     const english = await fetch(`${base}/`);
     const englishHtml = await english.text();
@@ -548,6 +550,7 @@ test('queued analysis page keeps queue metadata without an analysed label', asyn
       assert.match(html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), /Queue-time version 1\.0/);
       assert.doesNotMatch(html, /Analysed version/);
       assert.match(html, /This app is queued for analysis/);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
     });
   } finally {
     Apps.findApp = originalFindApp;

@@ -49,6 +49,7 @@ const isAnalyserPath = (req) =>
   analyserPaths.has(req.path.toLowerCase().replace(/\/+$/, ''));
 
 function sendError(req, res, status, message) {
+  res.set('Cache-Control', 'no-store');
   if (isAnalyserPath(req) || !req.accepts('html'))
     return res.status(status).send(message);
 
@@ -166,10 +167,16 @@ app.post('/reportAnalysisFailure', express.text({ limit: analyserBodyLimit }));
 // serve static files
 // New asset contents get new URLs, including through caches that ignore queries.
 const assetHash = crypto.createHash('sha256');
-for (const file of ['css/styles.css', 'js/filter.js', 'js/site.js', 'js/analysis-pending.js', 'images/trackercontrol.png'])
+const versionedFiles = ['css/styles.css', 'js/filter.js', 'js/site.js', 'js/analysis-pending.js', 'images/trackercontrol.png'];
+for (const file of versionedFiles)
   assetHash.update(fs.readFileSync(path.join(__dirname, 'public', file)));
 app.locals.assetPrefix = `/assets/${assetHash.digest('hex').slice(0, 16)}`;
-app.use(app.locals.assetPrefix, express.static(path.join(__dirname, 'public')));
+app.use(app.locals.assetPrefix, express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, filename) {
+    if (versionedFiles.includes(path.relative(path.join(__dirname, 'public'), filename)))
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  }
+}));
 app.use(express.static('public'));
 app.use('/static', express.static('static'))
 

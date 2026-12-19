@@ -23,6 +23,7 @@ test('public pages reference content-versioned assets that serve the matching fi
     if (file !== 'js/analysis-pending.js') assert.ok(html.includes(prefix + '/' + file));
     const response = await fetch(base + prefix + '/' + file);
     assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), fs.readFileSync(path.join(__dirname, '../public', file)));
   }
 });

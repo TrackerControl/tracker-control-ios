@@ -2,6 +2,7 @@
 
 const path = require('path');
 const dotenv = require('dotenv');
+const cloudflare = require('../lib/cloudflarePurge');
 const { Client } = require('pg');
 const { buildAnalysisProvenanceSourceSql } = require('../models/Apps');
 
@@ -155,6 +156,11 @@ async function main() {
   console.log(`Queued ${rows.length} apps for refetch.`);
   printRows(rows);
   await client.end();
+  // Clear completed reports immediately so the pending state is visible.
+  if (rows.length) {
+    const urls = rows.flatMap(row => cloudflare.analysisUrls(process.env.SITE_URL, row.appid));
+    if (!await cloudflare.purgeUrls(urls)) console.warn('Check the Cloudflare purge settings or clear the requeued reports manually.');
+  }
 }
 
 main().catch((error) => {

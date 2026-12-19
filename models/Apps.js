@@ -370,14 +370,14 @@ const updateAnalysis = async (appId, analysis, analysisVersion, claimToken) => {
 // stored analysis, so it is left in the database rather than parsed into the
 // web process for every app. Analyses that are not JSON objects pass through
 // unchanged so the builders treat them exactly as before.
-const getAllApps = async () => {
-    const result = await pool.query(`
+const getAllApps = async (db = pool) => {
+    const result = await db.query(`
         SELECT
             apps.appid,
             apps.analysed,
             apps.details,
-            CASE WHEN json_typeof(apps.analysis) = 'object'
-                THEN json_build_object(
+            CASE WHEN jsonb_typeof(apps.analysis) = 'object'
+                THEN jsonb_build_object(
                     'success', apps.analysis->'success',
                     'trackers', apps.analysis->'trackers'
                 )

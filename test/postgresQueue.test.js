@@ -71,6 +71,18 @@ test('real PostgreSQL migration, restricted role, wake and competing claims', { 
   await db.query('UPDATE analyser_policy SET wanted_version = 987');
   await runMigrations(db, migrations);
   assert.equal((await db.query('SELECT wanted_version FROM analyser_policy')).rows[0].wanted_version, 987);
+  // Exercise the real listing projection against the migrated JSONB columns.
+  await db.query('BEGIN');
+  try {
+    await db.query("INSERT INTO apps (appid, status, analysis) VALUES ('com.report', 'analysed', $1), ('com.legacy', 'analysed', $2)", [
+      JSON.stringify({ success: true, trackers: { Example: {} }, raw: 'omit' }), JSON.stringify(['legacy'])
+    ]);
+    const rows = await require('../models/Apps').getAllApps(db);
+    assert.deepEqual(rows.find(r => r.appid === 'com.report').analysis, { success: true, trackers: { Example: {} } });
+    assert.deepEqual(rows.find(r => r.appid === 'com.legacy').analysis, ['legacy']);
+  } finally {
+    await db.query('ROLLBACK');
+  }
   const role = 'queue_test_pi_' + process.pid;
   await db.query('CREATE ROLE ' + role + ' NOLOGIN');
   await db.query('GRANT EXECUTE ON FUNCTION public.claim_next_analysis() TO ' + role);

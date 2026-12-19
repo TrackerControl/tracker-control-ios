@@ -167,6 +167,18 @@ Cloudflare dashboard setup — all on the free plan, on the zone
 
 ### Cache purging
 
+Configure the Cloudflare cache rule for public GET and HEAD requests with
+Edge TTL set to bypass when origin headers are absent and Browser TTL set to
+respect the origin. Successful canonical reports use a seven-day shared TTL,
+tracker and company lookups one day, and the homepage, statistics and
+directories six hours. HTML browser caching is limited to five minutes.
+Content-versioned assets are immutable for one year. Pending and failed
+reports, search results and errors use no-store.
+
+When using the administrative refetch script, configure SITE_URL and the
+purge credentials below so it can invalidate the previous report immediately.
+Purge the iOS hostname after deployments that change templates or asset URLs.
+
 The published pages are cached at the Cloudflare edge, which cannot see the
 origin invalidate its own cache, so uploading an analysis also purges the URLs
 that analysis changed in both languages: the app's report, the homepage,

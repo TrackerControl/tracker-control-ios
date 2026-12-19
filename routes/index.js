@@ -21,6 +21,18 @@ for (const [key, value] of Object.entries(exodusTrackers.trackers))
   trackerNameToExodus[value.name] = value;
 
 const router = express.Router();
+// Opt in only after a public view has loaded successfully. A pending report
+// and its final result share a URL, so path-based cache lifetimes are unsafe.
+router.use((req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+const HOUR = 3600;
+function cachePublic(res, hours) {
+  res.set('Cache-Control', 'public, max-age=300, s-maxage=' + hours * HOUR);
+}
+
 const COUNTRY = 'gb';
 
 const SITE_NAME = 'TrackerControl for iOS';
@@ -335,6 +347,7 @@ const EMPTY_REVERSE_INDEX = {
 router.get('/', asyncHandler(async (req, res) => {
   try {
     const data = await getSiteData();
+    cachePublic(res, 6);
     return res.render('form', {
       title: res.locals.t('App Privacy Checker'),
       data: req.body,
@@ -407,6 +420,7 @@ router.get('/statistics', asyncHandler(async (req, res) => {
     console.error('Statistics lookup data unavailable:', err.message);
   }
   const linked = withLookupSlugs(data, index);
+  if (index !== EMPTY_REVERSE_INDEX) cachePublic(res, 6);
 
   return res.render('statistics', {
     title: res.locals.t('Detailed statistics'),
@@ -551,10 +565,12 @@ router.get('/analysis/:appId', requireValidAppId, asyncHandler(async (req, res) 
 
   // Slugs let each detected tracker and company link through to the other apps
   // that share it.
+  let indexLoaded = false;
   let trackerSlugs = {};
   let companySlugs = {};
   try {
     const index = await getReverseIndex();
+    indexLoaded = true;
     trackerSlugs = index.trackerSlugs || {};
     companySlugs = index.companySlugs || {};
   } catch (err) {
@@ -584,6 +600,11 @@ router.get('/analysis/:appId', requireValidAppId, asyncHandler(async (req, res) 
         : '.',
     });
 
+  // Only canonical URLs are covered by purgeAfterAnalysis. Do not retain
+  // failed, requeued or processing reports even if they have a prior result.
+  const reportPath = (req.locale === 'da' ? '/da' : '') + '/analysis/' + app.appid;
+  if (req.originalUrl === reportPath && app.status === 'analysed' && app.analysis &&
+      app.analysis.success !== false && indexLoaded) cachePublic(res, 7 * 24);
   res.render('form', {
     title: displayTitle,
     data: req.body,
@@ -667,6 +688,7 @@ router.post('/analysis/:appId',
 // About page: what this service does, what a report does and does not mean,
 // where the country labels come from, and who is behind it.
 router.get('/about', (req, res) => {
+  cachePublic(res, 24);
   res.render('about', {
     title: res.locals.t('About'),
     pageDescription: res.locals.t('How this service analyses iOS apps for embedded trackers, what a report does and does not tell you, who runs it, and how to get in touch.'),
@@ -692,6 +714,7 @@ function renderDirectory(kind) {
       ? index.trackerList.map((slug) => index.trackers[slug])
       : index.companyList.map((slug) => index.companies[slug]);
 
+    if (index !== EMPTY_REVERSE_INDEX) cachePublic(res, 6);
     res.render('directory', {
       title: res.locals.t(isTracker ? 'Tracker directory' : 'Company directory'),
       kind,
@@ -752,6 +775,7 @@ function renderLookup(kind) {
         : '.',
     });
 
+    cachePublic(res, 24);
     res.render('lookup', {
       title: entry.name,
       kind,
@@ -919,7 +943,7 @@ function sitemapEntries(base, index) {
   return entries;
 }
 
-async function getSitemapPages(base) {
+async function getSitemapPages(base, res) {
   let index;
   try {
     index = await getReverseIndex();
@@ -927,6 +951,7 @@ async function getSitemapPages(base) {
     console.error('Sitemap error:', err.message);
     index = EMPTY_REVERSE_INDEX;
   }
+  if (index !== EMPTY_REVERSE_INDEX) cachePublic(res, 1);
   return splitSitemapEntries(sitemapEntries(base, index));
 }
 
@@ -935,7 +960,7 @@ async function getSitemapPages(base) {
 // database.
 router.get('/sitemap.xml', asyncHandler(async (req, res) => {
   const base = siteBaseUrl(req);
-  const pages = await getSitemapPages(base);
+  const pages = await getSitemapPages(base, res);
 
   res.type('application/xml').send(pages.length === 1
     ? renderSitemap(pages[0])
@@ -948,9 +973,9 @@ router.get('/sitemap-:page.xml', asyncHandler(async (req, res) => {
     return res.status(404).send('Sitemap not found.');
 
   const base = siteBaseUrl(req);
-  const pages = await getSitemapPages(base);
+  const pages = await getSitemapPages(base, res);
   if (pageNumber > pages.length)
-    return res.status(404).send('Sitemap not found.');
+    return res.set('Cache-Control', 'no-store').status(404).send('Sitemap not found.');
 
   res.type('application/xml').send(renderSitemap(pages[pageNumber - 1]));
 }));
@@ -960,6 +985,7 @@ router.get('/sitemap-:page.xml', asyncHandler(async (req, res) => {
 // behind a Cloudflare Managed Challenge, so a crawl of them would burn quota
 // and collect interstitials rather than content.
 router.get('/robots.txt', (req, res) => {
+  cachePublic(res, 24);
   res.type('text/plain').send([
     'User-agent: *',
     'Allow: /',

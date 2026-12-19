@@ -20,6 +20,7 @@ const analysed = new Date('2025-01-02T03:04:05.000Z');
 const corpus = [
   {
     appid: 'com.example.two',
+    status: 'analysed',
     analysed,
     details: {
       appId: 'com.example.two',
@@ -100,6 +101,23 @@ test('reverse lookup, about page, sitemap and social metadata', async (t) => {
 
   try {
     await withServer(async (base) => {
+      await t.test('edge caching is limited to complete public views and purgeable reports', async () => {
+        for (const [pathname, ttl] of [
+          ['/', 21600], ['/da/statistics', 21600], ['/companies', 21600],
+          ['/tracker/google-firebase-analytics', 86400], ['/da/company/alphabet', 86400],
+          ['/analysis/com.example.two', 604800], ['/da/analysis/com.example.two', 604800]
+        ]) {
+          const response = await fetch(base + pathname);
+          assert.equal(response.status, 200, pathname);
+          assert.equal(response.headers.get('cache-control'), 'public, max-age=300, s-maxage=' + ttl, pathname);
+        }
+        for (const pathname of ['/analysis/com.example.two?q=1', '/analysis/COM.EXAMPLE.TWO',
+          '/analysis/com.unknown', '/tracker/unknown-name']) {
+          const response = await fetch(base + pathname, { redirect: 'manual' });
+          assert.equal(response.headers.get('cache-control'), 'no-store', pathname);
+        }
+      });
+
       await t.test('tracker directory lists trackers and links to lookups', async () => {
         const response = await fetch(`${base}/trackers`);
         const body = await response.text();
