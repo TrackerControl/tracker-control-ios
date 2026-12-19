@@ -293,7 +293,7 @@ async function loadAllApps() {
  * Get the tracker/company reverse index, rebuilding it when new analyses have
  * landed. Falls back to the last known index if the database is unavailable.
  */
-async function getReverseIndex() {
+async function getReverseIndex(seed) {
   try {
     const signature = await getSiteDataSignature();
 
@@ -307,7 +307,7 @@ async function getReverseIndex() {
     }
 
     const allApps = await getAllAppsForSignature(signature);
-    const index = reverseIndex.buildReverseIndex(allApps, cached && cached.data);
+    const index = reverseIndex.buildReverseIndex(allApps, cached?.data || seed);
     if (index.totalApps > 0) {
       cache.write('reverseindex', index, signature);
       reverseIndexMemo = { meta: signature, index };
@@ -997,5 +997,33 @@ router.get('/robots.txt', (req, res) => {
     ''
   ].join('\n'));
 });
+
+// The publisher starts with an empty cache. Seed it from the origin's
+// public directory so that historical collision assignments win.
+router.slugMap = async function slugMap() {
+  const { trackerSlugs, companySlugs } = await getReverseIndex();
+  return { trackerSlugs, companySlugs };
+};
+
+router.get('/prerender-slugs', asyncHandler(async (req, res) => {
+  if (process.env.PRERENDER_ENABLED !== 'true') return res.sendStatus(404);
+  res.json(await router.slugMap());
+}));
+
+// Internal build entry point. Reuse the live slug assignments and pagination.
+router.publicPaths = async function publicPaths(seed) {
+  const index = await getReverseIndex(seed);
+  if (!index.totalApps) throw new Error('Refusing to publish an empty directory');
+  const pages = ['/', '/about', '/statistics', '/trackers', '/companies'];
+  for (const id of Object.keys(index.apps)) pages.push('/analysis/' + id);
+  for (const kind of ['tracker', 'company']) {
+    for (const entry of Object.values(kind === 'tracker' ? index.trackers : index.companies)) {
+      const path = '/' + kind + '/' + entry.slug;
+      pages.push(path);
+      for (let n = 2; n <= Math.ceil(entry.appCount / APPS_PER_PAGE); n++) pages.push(path + '?page=' + n);
+    }
+  }
+  return [...pages, ...pages.map(path => '/da' + path), '/robots.txt', '/sitemap.xml'];
+};
 
 module.exports = router; // make accessible to /app.js
