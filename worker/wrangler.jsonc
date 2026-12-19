@@ -4,6 +4,26 @@
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "ios.trackercontrol.org/*", "zone_name": "trackercontrol.org" }],
+  "routes": [
+    {"pattern":"ios.trackercontrol.org/","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/da/","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/assets/*","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/robots.txt","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/sitemap.xml","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/analysis/*","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/tracker/*","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/company/*","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/statistics","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/about","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/companies","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/trackers","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/da/analysis/*","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/da/tracker/*","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/da/company/*","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/da/statistics","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/da/about","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/da/companies","zone_name":"trackercontrol.org"},
+    {"pattern":"ios.trackercontrol.org/da/trackers","zone_name":"trackercontrol.org"}
+  ],
   "r2_buckets": [{ "binding": "PAGES", "bucket_name": "trackercontrol-ios-pages" }]
 }

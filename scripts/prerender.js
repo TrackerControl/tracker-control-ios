@@ -2,6 +2,8 @@
 'use strict';
 
 const { once } = require('node:events');
+const { isDeepStrictEqual } = require('node:util');
+const { setTimeout: delay } = require('node:timers/promises');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -16,9 +18,60 @@ const HEADERS = [
   'x-download-options', 'x-permitted-cross-domain-policies', 'x-xss-protection', 'x-robots-tag'
 ];
 
+async function liveSlugs(site) {
+  const response = await fetch(site + '/prerender-slugs', { redirect: 'error', signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Error('Origin slug check failed: HTTP ' + response.status);
+  const map = await response.json();
+  if (!map.trackerSlugs || !map.companySlugs) throw new Error('Missing origin slug maps');
+  return map;
+}
+
+function verifySlugs(seed, live, local) {
+  if (!isDeepStrictEqual(seed, live) || !isDeepStrictEqual(seed, local))
+    throw new Error('Origin slug assignments changed or differ from the snapshot');
+}
+
+async function renderWithRetry(render, pathname) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await render(pathname);
+      const degraded = response.status === 200 && !pathname.includes('/analysis/') &&
+        !response.headers.get('cache-control')?.startsWith('public,');
+      const retryable = degraded || response.status >= 500;
+      if (!retryable || attempt === 2 || response.headers.has('set-cookie')) return response;
+      await response.body?.cancel();
+    } catch (error) {
+      if (attempt === 2) throw error;
+    }
+    await delay(200 * (attempt + 1));
+  }
+}
+
+// Keep both the root pointer and every independently parsed shard bounded.
+const MAX_INDEX_BYTES = 64 * 1024;
+async function writeIndex(pages, generation, put) {
+  const starts = [];
+  let shard = {}, size = 2;
+  async function flush() {
+    await put('snapshots/' + generation + '/index-' + starts.length, JSON.stringify(shard));
+    starts.push(Object.keys(shard)[0]);
+    shard = {};
+    size = 2;
+  }
+  for (const key of Object.keys(pages).sort()) {
+    const bytes = Buffer.byteLength(JSON.stringify(key) + ':' + JSON.stringify(pages[key])) + 1;
+    if (bytes + 2 > MAX_INDEX_BYTES) throw new Error('Oversized page key');
+    if (size + bytes > MAX_INDEX_BYTES) await flush();
+    shard[key] = pages[key];
+    size += bytes;
+  }
+  await flush();
+  return starts;
+}
+
 // Store complete responses back-to-back. The Worker reads one byte range per
 // request. No per-page upload or filesystem path derived from a bundle ID.
-async function buildSnapshot({ paths, render, put, site, started, partSize = PART_SIZE }) {
+async function buildSnapshot({ paths, render, put, site, started, partSize = PART_SIZE, verify }) {
   const generation = randomUUID();
   const pages = Object.create(null);
   const headers = [];
@@ -32,7 +85,7 @@ async function buildSnapshot({ paths, render, put, site, started, partSize = PAR
   }
 
   for (const pathname of paths) {
-    const response = await render(pathname);
+    const response = await renderWithRetry(render, pathname);
     const policy = response.headers.get('cache-control') || '';
     const report = /^\/(?:da\/)?analysis\//.test(pathname);
     if (report && (response.status === 303 || (response.status === 200 && policy.includes('no-store')))) {
@@ -57,13 +110,16 @@ async function buildSnapshot({ paths, render, put, site, started, partSize = PAR
   await flush();
   const count = Object.keys(pages).length;
   if (!Object.keys(pages).some(p => p.startsWith('/analysis/'))) throw new Error('No completed reports');
-  const manifest = { generation, site, started, headers: headers.map(h => JSON.parse(h)), pages };
+  const starts = await writeIndex(pages, generation, put);
+  const manifest = JSON.stringify({ generation, site, started, headers: headers.map(h => JSON.parse(h)), starts });
+  if (Buffer.byteLength(manifest) > MAX_INDEX_BYTES) throw new Error('Oversized snapshot manifest');
+  if (verify) await verify();
   // Switch readers only after all referenced objects have been uploaded.
-  await put('current.json', JSON.stringify(manifest));
+  await put('current.json', manifest);
   return { generation, count, skipped, parts: part };
 }
 
-async function renderSite(app, paths, put, site, started) {
+async function renderSite(app, paths, put, site, started, verify) {
   const server = app.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
@@ -74,7 +130,7 @@ async function renderSite(app, paths, put, site, started) {
       headers: secret ? { 'x-origin-verify': secret } : {}
     });
     const assets = app.locals.versionedFiles.map(file => app.locals.assetPrefix + '/' + file);
-    return await buildSnapshot({ paths: [...assets, ...paths], render, put, site, started });
+    return await buildSnapshot({ paths: [...assets, ...paths], render, put, site, started, verify });
   } finally {
     server.close();
     server.closeAllConnections();
@@ -99,8 +155,11 @@ async function main() {
   try {
     const app = require('../server');
     app.set('view cache', true);
-    const paths = await require('../routes').publicPaths();
-    const result = await renderSite(app, paths, put, site, started);
+    const routes = require('../routes');
+    const seed = publish ? await liveSlugs(site) : undefined;
+    const paths = await routes.publicPaths(seed);
+    const verify = async () => verifySlugs(seed, await liveSlugs(site), await routes.slugMap());
+    const result = await renderSite(app, paths, put, site, started, publish ? verify : undefined);
     console.log(publish ? 'Published' : 'Dry run', result);
   } finally {
     await fs.rm(process.env.CACHE_DIR, { recursive: true, force: true });
@@ -112,4 +171,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { buildSnapshot, renderSite };
+module.exports = { buildSnapshot, renderSite, verifySlugs };

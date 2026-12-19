@@ -15,7 +15,35 @@ function eligible(request, url) {
 }
 
 export function createWorker(origin = request => fetch(request)) {
-  let manifest, refreshAt = 0;
+  // Share only decoded data within an isolate, never a request's body stream.
+  let manifest, refreshAt = 0, refreshing;
+  async function snapshotFor(bucket) {
+    if (Date.now() < refreshAt) return manifest;
+    if (!refreshing) refreshing = (async () => {
+      const object = await bucket.get('current.json');
+      if (!object || object.size > 65536) return null;
+      const data = await object.json();
+      if (!Array.isArray(data.starts)) return null;
+      manifest = { ...data, shards: new Map() };
+      refreshAt = Date.now() + 30000;
+      return manifest;
+    })().finally(() => { refreshing = undefined; });
+    return refreshing;
+  }
+
+  async function findPage(bucket, snapshot, path) {
+    const i = snapshot.starts.findLastIndex(first => first <= path);
+    if (i < 0) return null;
+    const shards = snapshot.shards;
+    if (!shards.has(i)) {
+      const pending = bucket.get('snapshots/' + snapshot.generation + '/index-' + i)
+        .then(object => object && object.size <= 65536 ? object.json() : null)
+        .catch(error => { shards.delete(i); throw error; });
+      if (shards.size >= 16) shards.delete(shards.keys().next().value);
+      shards.set(i, pending);
+    }
+    return (await shards.get(i))?.[path];
+  }
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -24,16 +52,12 @@ export function createWorker(origin = request => fetch(request)) {
 
       try {
         const bucket = env.PAGES;
-        if (Date.now() >= refreshAt) {
-          const object = await bucket.get('current.json');
-          if (!object) return origin(request);
-          manifest = await object.json();
-          refreshAt = Date.now() + 30000;
-        }
-        const snapshot = manifest;
-        const entry = snapshot.pages[path];
-        if (!entry || snapshot.site !== url.origin || !Number.isFinite(snapshot.started) ||
+        const snapshot = await snapshotFor(bucket);
+        if (!snapshot || snapshot.site !== url.origin || !Number.isFinite(snapshot.started) ||
             Date.now() - snapshot.started >= MAX_AGE) return origin(request);
+
+        const entry = await findPage(bucket, snapshot, path);
+        if (!entry) return origin(request);
 
         // A report upload or manual requeue can race a rebuild. A marker
         // written since the build began wins even after the manifest switches.

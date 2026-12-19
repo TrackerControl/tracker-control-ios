@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { buildSnapshot, renderSite } = require('../scripts/prerender');
+const { buildSnapshot, renderSite, verifySlugs } = require('../scripts/prerender');
 const { createStore, invalidateSnapshots } = require('../lib/prerenderStore');
 
 const site = 'https://example.test';
@@ -20,7 +20,7 @@ function storage() {
     async head(key) { return data.has(key) ? { uploaded: new Date() } : null; },
     async get(key, options) {
       if (!data.has(key)) return null;
-      if (!options) return new Response(data.get(key));
+      if (!options) return { size: data.get(key).length, json: async () => JSON.parse(data.get(key)) };
       const { offset, length } = options.range;
       return { body: new Response(data.get(key).subarray(offset, offset + length)).body, range: options.range };
     }
@@ -50,13 +50,15 @@ test('render real English and Danish views and serve byte ranges, including vers
   t.mock.method(apps, 'getAllApps', async () => [row]);
   t.mock.method(apps, 'findApp', async () => ({ ...row }));
   const app = require('../server');
-  const paths = await require('../routes').publicPaths();
+  const routes = require('../routes');
+  const paths = await routes.publicPaths({ trackerSlugs: { 'google firebase analytics': 'historical-slug' } });
+  assert.equal((await routes.slugMap()).trackerSlugs['google firebase analytics'], 'historical-slug');
   const bucket = storage();
   const result = await renderSite(app, paths, bucket.put, site, started);
   assert.equal(result.count, paths.length + app.locals.versionedFiles.length);
   const read = await edge(bucket);
   for (const url of ['/', '/da/', '/statistics', '/company/alphabet', '/robots.txt', '/sitemap.xml',
-    '/da/tracker/google-firebase-analytics', '/analysis/com.example.test', '/da/analysis/com.example.test']) {
+    '/da/tracker/historical-slug', '/analysis/com.example.test', '/da/analysis/com.example.test']) {
     const response = await read(url);
     assert.equal(response.status, 200, url);
     assert.equal(response.headers.get('x-trackercontrol-source'), 'prerender');
@@ -132,4 +134,71 @@ test('invalidation marks both locales and summaries, bounding bulk writes', asyn
   await invalidateSnapshots(Array.from({ length: 11 }, (_, i) => site + '/analysis/app' + i), opts);
   assert.equal(keys.at(-1), 'dirty/all');
   await assert.rejects(createStore(config, async () => Response.json({ success: false }))('current.json', 'test'), /upload failed/);
+});
+
+test('retry degraded views and reject a changed slug map before switching generations', async () => {
+  const bucket = storage();
+  const seed = { trackerSlugs: { a: 'a', b: 'a-2' } };
+  const changed = { trackerSlugs: { b: 'a', a: 'a-2' } };
+  const options = { site, started, paths: ['/', '/analysis/ok'], put: bucket.put };
+  let attempts = 0;
+  await buildSnapshot({ ...options, render: async () => {
+    if (++attempts === 1) return new Response('partial', { headers: { 'cache-control': 'no-store' } });
+    return page('ready');
+  }});
+  assert.equal(attempts, 3);
+  const current = bucket.data.get('current.json');
+  for (const [live, local] of [[seed, changed], [changed, seed]]) {
+    await assert.rejects(buildSnapshot({ ...options, render: async () => page('new'),
+      verify: () => verifySlugs(seed, live, local) }), /slug assignments/);
+    assert.equal(bucket.data.get('current.json'), current);
+  }
+});
+
+test('large builds bound index sizes and simultaneous cold reads share each lookup', async () => {
+  const bucket = storage();
+  const paths = Array.from({ length: 3000 }, (_, i) => '/analysis/com.example.' + i);
+  await buildSnapshot({ site, started, paths, render: async p => page(p), put: bucket.put });
+  const shards = [...bucket.data].filter(([key]) => key.includes('/index-'));
+  assert.ok(shards.length > 1);
+  assert.ok(shards.every(([, data]) => data.length <= 65536));
+  const reads = [];
+  const original = bucket.get;
+  bucket.get = async (key, options) => {
+    if (!options) reads.push(key);
+    return original(key, options);
+  };
+  const read = await edge(bucket);
+  const responses = await Promise.all(Array.from({ length: 8 }, () => read(paths[0])));
+  for (const response of responses) assert.equal(await response.text(), paths[0]);
+  assert.equal(reads.length, 2);
+  for (const [, data] of shards) {
+    const key = Object.keys(JSON.parse(data))[0];
+    assert.equal(await (await read(key)).text(), key);
+  }
+});
+
+test('enabled sites require credentials and report persistent marker failures even after CDN success', async t => {
+  assert.throws(() => createStore({ PRERENDER_ENABLED: 'true' }), /Configure/);
+  const { purgeUrls } = require('../lib/cloudflarePurge');
+  t.mock.method(console, 'error', () => {});
+  let attempts = 0;
+  const opts = { env: config, token: 'test', zoneId: 'test', fetch: async url => {
+    if (url.includes('dirty/report/') && ++attempts !== 2) throw new Error('marker failed');
+    return Response.json({ success: true });
+  }};
+  assert.equal(await purgeUrls([site + '/analysis/com.test'], opts), true);
+  assert.equal(attempts, 2);
+  assert.equal(await purgeUrls([site + '/analysis/com.test'], opts), false);
+  assert.equal(attempts, 4);
+});
+
+test('Worker routes exclude uploads, search, request and health endpoints', () => {
+  const { routes } = JSON.parse(fs.readFileSync('worker/wrangler.jsonc'));
+  for (const path of ['/uploadAnalysis', '/reportAnalysisFailure', '/search', '/da/search',
+    '/request/app', '/da/request/app', '/healthz', '/prerender-slugs']) {
+    const url = 'ios.trackercontrol.org' + path;
+    assert.equal(routes.some(({ pattern }) => pattern.endsWith('*')
+      ? url.startsWith(pattern.slice(0, -1)) : url === pattern), false, path);
+  }
 });
