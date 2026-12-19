@@ -171,6 +171,7 @@ const versionedFiles = ['css/styles.css', 'js/filter.js', 'js/site.js', 'js/anal
 for (const file of versionedFiles)
   assetHash.update(fs.readFileSync(path.join(__dirname, 'public', file)));
 app.locals.assetPrefix = `/assets/${assetHash.digest('hex').slice(0, 16)}`;
+app.locals.versionedFiles = versionedFiles;
 app.use(app.locals.assetPrefix, express.static(path.join(__dirname, 'public'), {
   setHeaders(res, filename) {
     if (versionedFiles.includes(path.relative(path.join(__dirname, 'public'), filename)))

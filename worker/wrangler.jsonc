@@ -1,0 +1,9 @@
+{
+  "name": "trackercontrol-ios-pages",
+  "main": "prerender.mjs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "ios.trackercontrol.org/*", "zone_name": "trackercontrol.org" }],
+  "r2_buckets": [{ "binding": "PAGES", "bucket_name": "trackercontrol-ios-pages" }]
+}

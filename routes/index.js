@@ -998,4 +998,20 @@ router.get('/robots.txt', (req, res) => {
   ].join('\n'));
 });
 
+// Internal build entry point. Reuse the live slug assignments and pagination.
+router.publicPaths = async function publicPaths() {
+  const index = await getReverseIndex();
+  if (!index.totalApps) throw new Error('Refusing to publish an empty directory');
+  const pages = ['/', '/about', '/statistics', '/trackers', '/companies'];
+  for (const id of Object.keys(index.apps)) pages.push('/analysis/' + id);
+  for (const kind of ['tracker', 'company']) {
+    for (const entry of Object.values(kind === 'tracker' ? index.trackers : index.companies)) {
+      const path = '/' + kind + '/' + entry.slug;
+      pages.push(path);
+      for (let n = 2; n <= Math.ceil(entry.appCount / APPS_PER_PAGE); n++) pages.push(path + '?page=' + n);
+    }
+  }
+  return [...pages, ...pages.map(path => '/da' + path), '/robots.txt', '/sitemap.xml'];
+};
+
 module.exports = router; // make accessible to /app.js
