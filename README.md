@@ -127,6 +127,13 @@ crawler neither spends App Store calls nor collects challenge interstitials.
 
 ### Bot protection
 
+Cloudflare also blocks selected bulk crawlers on GET and HEAD requests to
+`ios.trackercontrol.org`. The WAF matches user-agent strings case-insensitively.
+Run `bash scripts/check-crawler-rules.sh` to test the blocked names and three
+search crawler controls on a public tracker page. This checks how the edge
+treats those strings without verifying crawler identity. Changes to the list
+must be applied in Cloudflare as well as in the check.
+
 Everything that costs an App Store call is protected by Cloudflare WAF rules
 rather than by a widget in the page. The app itself carries no challenge code, so
 nothing can shift the layout and a visitor verifies at most once per Challenge
