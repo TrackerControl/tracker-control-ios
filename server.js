@@ -84,14 +84,22 @@ const isBrowseRequest = (req) =>
   && !isAnalyserPath(req)
   && !isAppStorePath(req);
 
+app.locals.danishEnabled = process.env.DANISH_ENABLED === 'true';
+
 // Resolve the display language before rate-limit path classification and route
 // mounting. Only the explicitly public page routes accept the /da prefix;
 // analyser, API, health, sitemap and asset paths keep their existing routing.
 app.use((req, res, next) => {
   const requestPath = new URL(req.url || '/', 'http://localhost').pathname;
   if (isPublicLocalizedPath(requestPath, req.method)) {
+    const english = stripLocalePrefix(req.url);
+    if (!app.locals.danishEnabled) {
+      // Preserve the body of forms submitted from an older cached page.
+      res.set('Cache-Control', 'no-store');
+      return res.redirect(req.method === 'POST' ? 307 : 302, english);
+    }
     req.locale = 'da';
-    req.url = stripLocalePrefix(req.url);
+    req.url = english;
   } else {
     req.locale = 'en';
   }

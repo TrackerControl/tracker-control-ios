@@ -303,6 +303,7 @@ test('migrated output contains no legacy Bootstrap or inline event hooks', () =>
 
 test('Danish pages expose the language toggle and translate report labels and countries', () => {
   const danish = {
+    danishEnabled: true,
     locale: 'da',
     t: createTranslator('da'),
     formatDate: (value, options) => formatDate(value, 'da', options),
@@ -328,6 +329,7 @@ test('Danish pages expose the language toggle and translate report labels and co
   });
   assert.match(directory, /<html lang="da-DK">/);
   assert.match(directory, /href="\/da\/trackers"/);
+  assert.match(directory, /language-toggle/);
   assert.match(directory, /Trackerkatalog/);
   assert.match(directory, /USA/);
   assert.doesNotMatch(directory, /United States/);

@@ -101,7 +101,10 @@ test('reverse lookup, about page, sitemap and social metadata', async (t) => {
 
   try {
     await withServer(async (base) => {
-      await t.test('edge caching is limited to complete public views and purgeable reports', async () => {
+      await t.test('edge caching is limited to complete public views and purgeable reports', async t => {
+        const previous = app.locals.danishEnabled;
+        app.locals.danishEnabled = true;
+        t.after(() => { app.locals.danishEnabled = previous; });
         for (const [pathname, ttl] of [
           ['/', 21600], ['/da/statistics', 21600], ['/companies', 21600],
           ['/tracker/google-firebase-analytics', 86400], ['/da/company/alphabet', 86400],
