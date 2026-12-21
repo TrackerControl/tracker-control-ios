@@ -4,8 +4,8 @@ require('dotenv').config();
 const { getOriginSecret } = require('./lib/originGate');
 const siteUrl = require('./lib/siteUrl');
 
-// Fail before accepting uploads if snapshot invalidation is misconfigured.
-require('./lib/prerenderStore').createStore();
+// Fail before accepting uploads if report invalidation is misconfigured.
+require('./lib/reportCache').configuration();
 
 // Load the actual app
 const app = require('./server');

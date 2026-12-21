@@ -172,11 +172,11 @@ Cloudflare dashboard setup — all on the free plan, on the zone
 2. **Security → Settings → Challenge Passage** sets how long one solved challenge
    lasts.
 
-### Pre-rendering public pages
+### On-demand report caching
 
-An optional [R2 publisher and Cloudflare Worker](docs/prerender.md) serve completed
-reports and lookup pages without waking the website on a cold cache miss.
-Run `node scripts/prerender.js` to check a build without publishing.
+An optional [Cloudflare Worker and private R2 bucket](docs/report-cache.md)
+cache completed reports on first use for up to six hours. No scheduled
+publisher is required. Other pages keep their normal CDN caching.
 
 ### Cache purging
 

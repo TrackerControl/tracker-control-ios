@@ -101,6 +101,21 @@ test('reverse lookup, about page, sitemap and social metadata', async (t) => {
 
   try {
     await withServer(async (base) => {
+      await t.test('only completed canonical reports opt in to R2', async () => {
+        const previous = process.env;
+        process.env = { ...previous, REPORT_CACHE_BUCKET: 'test', REPORT_CACHE_TOKEN: 'test' };
+        try {
+          for (const prefix of ['', '/da']) {
+            const url = base + prefix + '/analysis/com.example.two';
+            assert.equal((await fetch(url)).headers.get('x-report-cache'), 'public-v1');
+            assert.equal((await fetch(url + '?test=1')).headers.get('x-report-cache'), null);
+          }
+          assert.equal((await fetch(base + '/analysis/com.example.one')).headers.get('x-report-cache'), null);
+        } finally {
+          process.env = previous;
+        }
+      });
+
       await t.test('edge caching is limited to complete public views and purgeable reports', async () => {
         for (const [pathname, ttl] of [
           ['/', 21600], ['/da/statistics', 21600], ['/companies', 21600],

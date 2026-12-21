@@ -293,7 +293,7 @@ async function loadAllApps() {
  * Get the tracker/company reverse index, rebuilding it when new analyses have
  * landed. Falls back to the last known index if the database is unavailable.
  */
-async function getReverseIndex(seed) {
+async function getReverseIndex() {
   try {
     const signature = await getSiteDataSignature();
 
@@ -307,7 +307,7 @@ async function getReverseIndex(seed) {
     }
 
     const allApps = await getAllAppsForSignature(signature);
-    const index = reverseIndex.buildReverseIndex(allApps, cached?.data || seed);
+    const index = reverseIndex.buildReverseIndex(allApps, cached && cached.data);
     if (index.totalApps > 0) {
       cache.write('reverseindex', index, signature);
       reverseIndexMemo = { meta: signature, index };
@@ -604,7 +604,11 @@ router.get('/analysis/:appId', requireValidAppId, asyncHandler(async (req, res) 
   // failed, requeued or processing reports even if they have a prior result.
   const reportPath = (req.locale === 'da' ? '/da' : '') + '/analysis/' + app.appid;
   if (req.originalUrl === reportPath && app.status === 'analysed' && app.analysis &&
-      app.analysis.success !== false && indexLoaded) cachePublic(res, 7 * 24);
+      app.analysis.success !== false && indexLoaded) {
+    cachePublic(res, 7 * 24);
+    if (process.env.REPORT_CACHE_BUCKET && process.env.REPORT_CACHE_TOKEN)
+      res.set('X-Report-Cache', 'public-v1');
+  }
   res.render('form', {
     title: displayTitle,
     data: req.body,
@@ -997,33 +1001,5 @@ router.get('/robots.txt', (req, res) => {
     ''
   ].join('\n'));
 });
-
-// The publisher starts with an empty cache. Seed it from the origin's
-// public directory so that historical collision assignments win.
-router.slugMap = async function slugMap() {
-  const { trackerSlugs, companySlugs } = await getReverseIndex();
-  return { trackerSlugs, companySlugs };
-};
-
-router.get('/prerender-slugs', asyncHandler(async (req, res) => {
-  if (process.env.PRERENDER_ENABLED !== 'true') return res.sendStatus(404);
-  res.json(await router.slugMap());
-}));
-
-// Internal build entry point. Reuse the live slug assignments and pagination.
-router.publicPaths = async function publicPaths(seed) {
-  const index = await getReverseIndex(seed);
-  if (!index.totalApps) throw new Error('Refusing to publish an empty directory');
-  const pages = ['/', '/about', '/statistics', '/trackers', '/companies'];
-  for (const id of Object.keys(index.apps)) pages.push('/analysis/' + id);
-  for (const kind of ['tracker', 'company']) {
-    for (const entry of Object.values(kind === 'tracker' ? index.trackers : index.companies)) {
-      const path = '/' + kind + '/' + entry.slug;
-      pages.push(path);
-      for (let n = 2; n <= Math.ceil(entry.appCount / APPS_PER_PAGE); n++) pages.push(path + '?page=' + n);
-    }
-  }
-  return [...pages, ...pages.map(path => '/da' + path), '/robots.txt', '/sitemap.xml'];
-};
 
 module.exports = router; // make accessible to /app.js
