@@ -65,9 +65,10 @@ html(lang=localeCode === 'da' ? 'da-DK' : 'en-GB')
           label.sr-only(for='nav-search')= translate('Search apps')
           input#nav-search(type='search' name='search' value=searchData.search || '' placeholder=translate('Search apps') autocomplete='off')
           button.button.button--small(type='submit')= translate('Search')
-      nav.language-toggle(aria-label=translate('Language'))
-        a(href=languageHref('en') class=localeCode === 'en' ? 'is-current' : undefined aria-current=localeCode === 'en' ? 'true' : undefined)= translate('English')
-        a(href=languageHref('da') class=localeCode === 'da' ? 'is-current' : undefined aria-current=localeCode === 'da' ? 'true' : undefined)= translate('Dansk')
+      if typeof danishEnabled !== 'undefined' && danishEnabled
+        nav.language-toggle(aria-label=translate('Language'))
+          a(href=languageHref('en') class=localeCode === 'en' ? 'is-current' : undefined aria-current=localeCode === 'en' ? 'true' : undefined)= translate('English')
+          a(href=languageHref('da') class=localeCode === 'da' ? 'is-current' : undefined aria-current=localeCode === 'da' ? 'true' : undefined)= translate('Dansk')
     main#main-content
       if typeof app === 'undefined'
         .site-width.page-content

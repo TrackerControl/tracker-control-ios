@@ -105,7 +105,7 @@ test('reverse lookup, about page, sitemap and social metadata', async (t) => {
         const previous = process.env;
         process.env = { ...previous, REPORT_CACHE_BUCKET: 'test', REPORT_CACHE_TOKEN: 'test' };
         try {
-          for (const prefix of ['', '/da']) {
+          for (const prefix of ['']) {
             const url = base + prefix + '/analysis/com.example.two';
             assert.equal((await fetch(url)).headers.get('x-report-cache'), 'public-v1');
             assert.equal((await fetch(url + '?test=1')).headers.get('x-report-cache'), null);
@@ -116,7 +116,10 @@ test('reverse lookup, about page, sitemap and social metadata', async (t) => {
         }
       });
 
-      await t.test('edge caching is limited to complete public views and purgeable reports', async () => {
+      await t.test('edge caching is limited to complete public views and purgeable reports', async t => {
+        const previous = app.locals.danishEnabled;
+        app.locals.danishEnabled = true;
+        t.after(() => { app.locals.danishEnabled = previous; });
         for (const [pathname, ttl] of [
           ['/', 21600], ['/da/statistics', 21600], ['/companies', 21600],
           ['/tracker/google-firebase-analytics', 86400], ['/da/company/alphabet', 86400],

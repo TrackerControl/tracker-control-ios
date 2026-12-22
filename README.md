@@ -49,9 +49,12 @@ static/        Static image assets
 | `/about` | How apps are analysed, what a report means, jurisdiction labels, project background and contact |
 | `/sitemap.xml`, `/robots.txt` | Crawler metadata |
 
-The Danish versions of the public pages use the same paths under `/da/` (for
-example `/da/` and `/da/analysis/:appId`). These paths are part of the website
-cache key; analyser, API, health, sitemap and asset endpoints remain English-only.
+Danish translations remain available in the source but are disabled by default.
+Cloudflare temporarily redirects GET and HEAD requests for /da and /da/* to
+the English paths on ios.trackercontrol.org, preserving the query string.
+The website also redirects old public links and uses HTTP 307 for cached
+Danish form submissions. To restore Danish, deploy with DANISH_ENABLED=true,
+remove both Danish Single Redirects in Cloudflare and purge the iOS hostname.
 
 The reverse lookup pages are served from an inverted index built by
 `lib/reverseIndex.js` and cached under `CACHE_DIR` alongside the aggregate site

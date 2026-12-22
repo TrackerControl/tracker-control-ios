@@ -173,7 +173,30 @@ test('search is a GET so a Cloudflare challenge can replay it', async () => {
   }
 });
 
-test('Danish pages use stable /da URLs and public HTML stays cacheable', async t => {
+test('Danish is paused by default and old links retain their path and query', async () => {
+  await withServer(async base => {
+    const html = await (await fetch(base + '/about')).text();
+    assert.doesNotMatch(html, /language-toggle|hreflang=|href="\/da\//);
+    for (const [url, target] of [
+      ['/da', '/'], ['/da/?ref=1', '/?ref=1'], ['/da/analysis/com.Example', '/analysis/com.Example'],
+      ['/da/search?search=a%20b&x=1', '/search?search=a%20b&x=1'], ['/da/tracker/example?page=2', '/tracker/example?page=2']
+    ]) {
+      const response = await fetch(base + url, { redirect: 'manual' });
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('location'), target);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+    }
+    const post = await fetch(base + '/da/analysis/com.test', { method: 'POST', redirect: 'manual' });
+    assert.equal(post.status, 307);
+    assert.equal(post.headers.get('location'), '/analysis/com.test');
+    assert.equal((await fetch(base + '/data', { redirect: 'manual' })).status, 404);
+  });
+});
+
+test('Danish pages use stable /da URLs when enabled', async t => {
+  const previous = app.locals.danishEnabled;
+  app.locals.danishEnabled = true;
+  t.after(() => { app.locals.danishEnabled = previous; });
   t.mock.method(Apps, 'getSiteDataSignature', async () => ({ appCount: 0 }));
   t.mock.method(Apps, 'getAllApps', async () => []);
   await withServer(async (base) => {
