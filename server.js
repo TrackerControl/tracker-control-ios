@@ -181,8 +181,11 @@ for (const file of versionedFiles)
 app.locals.assetPrefix = `/assets/${assetHash.digest('hex').slice(0, 16)}`;
 app.use(app.locals.assetPrefix, express.static(path.join(__dirname, 'public'), {
   setHeaders(res, filename) {
-    if (versionedFiles.includes(path.relative(path.join(__dirname, 'public'), filename)))
+    if (versionedFiles.includes(path.relative(path.join(__dirname, 'public'), filename))) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      if (process.env.REPORT_CACHE_BUCKET && process.env.REPORT_CACHE_TOKEN && process.env.RAILWAY_DEPLOYMENT_ID)
+        res.setHeader('X-Report-Cache', process.env.RAILWAY_DEPLOYMENT_ID);
+    }
   }
 }));
 app.use(express.static('public'));

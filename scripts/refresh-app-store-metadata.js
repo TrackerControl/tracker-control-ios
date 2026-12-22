@@ -232,7 +232,7 @@ async function refreshAppStoreMetadata(client, options = {}) {
     return { selected: selected.rows, attempted: 0, refreshed: 0, failed: 0, pauses: 0, stoppedReason: null };
   }
 
-  let refreshed = 0;
+  const refreshedIds = [];
   let failed = 0;
   let consecutiveFailures = 0;
   let stoppedReason = null;
@@ -270,7 +270,7 @@ async function refreshAppStoreMetadata(client, options = {}) {
 
     if (!error) {
       await recordSuccess(client, details, new Date());
-      refreshed++;
+      refreshedIds.push(row.appid);
       consecutiveFailures = 0;
       logger.log(`Refreshed ${row.appid}`);
     } else {
@@ -307,10 +307,11 @@ async function refreshAppStoreMetadata(client, options = {}) {
     }
   }
 
+  await require('../lib/cloudflarePurge').purgeChangedApps(refreshedIds);
   return {
     selected: selected.rows,
-    attempted: refreshed + failed,
-    refreshed,
+    attempted: refreshedIds.length + failed,
+    refreshed: refreshedIds.length,
     failed,
     pauses: pausesTaken,
     stoppedReason

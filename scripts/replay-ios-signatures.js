@@ -372,6 +372,7 @@ async function applyReplay(rows) {
   await client.connect();
   try {
     await applyReplayRows(client, rows);
+    await require('../lib/cloudflarePurge').purgeChangedApps(rows.map(row => row.bundleID));
   } finally {
     await client.end();
   }

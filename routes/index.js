@@ -31,6 +31,8 @@ router.use((req, res, next) => {
 const HOUR = 3600;
 function cachePublic(res, hours) {
   res.set('Cache-Control', 'public, max-age=300, s-maxage=' + hours * HOUR);
+  if (process.env.REPORT_CACHE_BUCKET && process.env.REPORT_CACHE_TOKEN && process.env.RAILWAY_DEPLOYMENT_ID)
+    res.set('X-Report-Cache', process.env.RAILWAY_DEPLOYMENT_ID);
 }
 
 const COUNTRY = 'gb';
@@ -606,8 +608,6 @@ router.get('/analysis/:appId', requireValidAppId, asyncHandler(async (req, res) 
   if (req.originalUrl === reportPath && app.status === 'analysed' && app.analysis &&
       app.analysis.success !== false && indexLoaded) {
     cachePublic(res, 7 * 24);
-    if (process.env.REPORT_CACHE_BUCKET && process.env.REPORT_CACHE_TOKEN)
-      res.set('X-Report-Cache', 'public-v1');
   }
   res.render('form', {
     title: displayTitle,

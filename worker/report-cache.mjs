@@ -1,6 +1,5 @@
-// The same generation covers both languages. Invalidation advances the R2
-// version, so even a late write from an older request is unreachable.
-const MAX_AGE = 6 * 60 * 60;
+// Stable object keys bound storage to one copy per page. Check generations
+// on every read so a fill racing invalidation cannot resurrect stale content.
 const MAX_BYTES = 2 * 1024 * 1024;
 const SAFE_HEADERS = [
   'content-type', 'cache-control', 'content-security-policy', 'referrer-policy',
@@ -9,25 +8,33 @@ const SAFE_HEADERS = [
   'x-download-options', 'x-permitted-cross-domain-policies', 'x-xss-protection', 'x-robots-tag'
 ];
 
-function report(request) {
+function targetFor(request) {
   const url = new URL(request.url);
-  if (!['GET', 'HEAD'].includes(request.method) || url.protocol !== 'https:' ||
-      url.host !== 'ios.trackercontrol.org' || url.search ||
+  if (!['GET', 'HEAD'].includes(request.method) || url.origin !== 'https://ios.trackercontrol.org' ||
       ['authorization', 'cookie', 'range', 'if-none-match', 'if-modified-since'].some(h => request.headers.has(h))) return null;
-  const match = url.pathname.match(/^\/(da\/)?analysis\/([a-zA-Z0-9][a-zA-Z0-9.-]{0,254})$/);
-  if (!match || match[2].endsWith('.')) return null;
-  return { id: match[2].toLowerCase(), path: url.pathname };
+  const path = url.pathname;
+  if (/^\/(tracker|company)\/[a-z0-9-]+$/.test(path)) {
+    if (url.search && !/^\?page=[1-9]\d{0,3}$/.test(url.search)) return null;
+    return { key: 'pages' + path + url.search, group: 'summary' };
+  }
+  if (url.search) return null;
+  const match = path.match(/^\/analysis\/([a-zA-Z0-9][a-zA-Z0-9.-]{0,254})$/);
+  if (match && !match[1].endsWith('.')) return { key: 'pages' + path, group: 'app-' + match[1].toLowerCase() };
+  if (['/', '/statistics', '/trackers', '/companies', '/sitemap.xml'].includes(path))
+    return { key: 'pages' + path, group: 'summary' };
+  if (['/about', '/robots.txt'].includes(path) || path.startsWith('/assets/'))
+    return { key: 'pages' + path };
+  return null;
 }
 
-function cacheable(response) {
+function cacheable(response, deployment) {
   const h = response.headers;
-  return response.status === 200 && h.get('x-report-cache') === 'public-v1' &&
-    h.get('content-type')?.startsWith('text/html') && !h.has('set-cookie') &&
-    h.get('cache-control') === 'public, max-age=300, s-maxage=604800' &&
+  return response.status === 200 && h.get('x-report-cache') === deployment &&
+    !h.has('set-cookie') && /^public, max-age=\d+, (s-maxage=\d+|immutable)$/.test(h.get('cache-control')) &&
     (!h.has('vary') || h.get('vary').toLowerCase() === 'accept-encoding');
 }
 
-async function store(bucket, key, response) {
+async function store(bucket, key, response, generation) {
   const reader = response.body.getReader();
   const chunks = [];
   let size = 0;
@@ -43,43 +50,42 @@ async function store(bucket, key, response) {
   }
   if (!size) return;
   const headers = SAFE_HEADERS.filter(h => response.headers.has(h)).map(h => [h, response.headers.get(h)]);
-  await bucket.put(key, JSON.stringify({ headers, html: await new Blob(chunks).text() }));
+  await bucket.put(key, await new Blob(chunks).arrayBuffer(), {
+    customMetadata: { generation, headers: JSON.stringify(headers) }
+  });
 }
 
 export function createWorker(origin = (request, init) => fetch(request, init)) {
   return {
     async fetch(request, env, ctx) {
-      const target = report(request);
+      const target = targetFor(request);
       if (!target) return origin(request);
-
       const bucket = env.REPORTS;
-      let key;
+      let deployment, generation;
       try {
-        const marker = await bucket.head('versions/' + target.id);
-        key = 'reports/v1/' + (marker?.version || 'initial') + target.path;
-        const object = await bucket.get(key);
-        if (object) {
-          const age = Math.max(0, Math.floor((Date.now() - object.uploaded.getTime()) / 1000));
-          if (age < MAX_AGE) {
-            const { headers, html } = await object.json();
-            if (typeof html !== 'string' || !html) throw new Error('Invalid cached report');
-            const out = new Headers(headers);
-            out.set('X-TrackerControl-Source', 'r2');
-            out.set('Cache-Control', 'public, max-age=' + Math.min(300, MAX_AGE - age));
-            return new Response(request.method === 'HEAD' ? null : html, { headers: out });
-          }
-          await object.body?.cancel();
+        const [release, marker, object] = await Promise.all([
+          bucket.get('versions/deployment'),
+          target.group && bucket.head('versions/' + target.group),
+          bucket.get(target.key)
+        ]);
+        if (!release) return origin(request, { cache: 'no-store' });
+        deployment = await release.text();
+        generation = release.version + ':' + (marker?.version || 'initial');
+        if (object?.customMetadata?.generation === generation) {
+          const headers = new Headers(JSON.parse(object.customMetadata.headers));
+          headers.set('X-TrackerControl-Source', 'r2');
+          if (request.method === 'HEAD') await object.body.cancel();
+          return new Response(request.method === 'HEAD' ? null : object.body, { headers });
         }
+        await object?.body.cancel();
       } catch {
-        console.warn('Report cache read failed');
+        console.warn('R2 read failed');
         return origin(request, { cache: 'no-store' });
       }
 
-      // Never refill from a previous CDN generation. Return the response
-      // immediately and persist only explicitly approved, complete HTML.
       const response = await origin(request, { cache: 'no-store', redirect: 'manual' });
-      if (request.method === 'GET' && response.body && cacheable(response)) {
-        ctx.waitUntil(store(bucket, key, response.clone()).catch(() => console.warn('Report cache write failed')));
+      if (request.method === 'GET' && response.body && cacheable(response, deployment)) {
+        ctx.waitUntil(store(bucket, target.key, response.clone(), generation).catch(() => console.warn('R2 write failed')));
       }
       return response;
     }

@@ -178,8 +178,9 @@ Cloudflare dashboard setup — all on the free plan, on the zone
 ### On-demand report caching
 
 An optional [Cloudflare Worker and private R2 bucket](docs/report-cache.md)
-cache completed reports on first use for up to six hours. No scheduled
-publisher is required. Other pages keep their normal CDN caching.
+cache public pages on first use without a time limit. Changes invalidate the
+affected app and shared views. A new web deployment invalidates every page.
+No scheduled publisher is required.
 
 ### Cache purging
 

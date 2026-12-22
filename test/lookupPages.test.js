@@ -103,13 +103,12 @@ test('reverse lookup, about page, sitemap and social metadata', async (t) => {
     await withServer(async (base) => {
       await t.test('only completed canonical reports opt in to R2', async () => {
         const previous = process.env;
-        process.env = { ...previous, REPORT_CACHE_BUCKET: 'test', REPORT_CACHE_TOKEN: 'test' };
+        process.env = { ...previous, REPORT_CACHE_BUCKET: 'test', REPORT_CACHE_TOKEN: 'test', RAILWAY_DEPLOYMENT_ID: 'deploy-1' };
         try {
-          for (const prefix of ['']) {
-            const url = base + prefix + '/analysis/com.example.two';
-            assert.equal((await fetch(url)).headers.get('x-report-cache'), 'public-v1');
-            assert.equal((await fetch(url + '?test=1')).headers.get('x-report-cache'), null);
-          }
+          const url = base + '/analysis/com.example.two';
+          assert.equal((await fetch(url)).headers.get('x-report-cache'), 'deploy-1');
+          assert.equal((await fetch(url + '?test=1')).headers.get('x-report-cache'), null);
+          assert.equal((await fetch(base + '/statistics')).headers.get('x-report-cache'), 'deploy-1');
           assert.equal((await fetch(base + '/analysis/com.example.one')).headers.get('x-report-cache'), null);
         } finally {
           process.env = previous;

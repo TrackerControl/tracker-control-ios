@@ -4,8 +4,8 @@ require('dotenv').config();
 const { getOriginSecret } = require('./lib/originGate');
 const siteUrl = require('./lib/siteUrl');
 
-// Fail before accepting uploads if report invalidation is misconfigured.
-require('./lib/reportCache').configuration();
+const { syncDeployment } = require('./lib/reportCache');
+const { purgeDeployment } = require('./lib/cloudflarePurge');
 
 // Load the actual app
 const app = require('./server');
@@ -28,11 +28,11 @@ if (env == 'production') {
 }
 
 const port = process.env.PORT || 3000;
-require('./models/Apps').syncAnalyserPolicy().then(() => {
+require('./models/Apps').syncAnalyserPolicy().then(() => syncDeployment(process.env, fetch, purgeDeployment)).then(() => {
   const server = app.listen(port, '::', () => {
     console.log(`Express is running on [::]:${server.address().port}`);
   });
 }).catch(error => {
-  console.error('Cannot initialise analyser scheduling policy:', error.code || error.name);
+  console.error('Cannot initialise scheduling or cache:', error.code || error.name);
   process.exit(1);
 });
