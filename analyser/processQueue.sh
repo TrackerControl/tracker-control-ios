@@ -330,6 +330,22 @@ cleanup_ios_staging()
 		'sh -c '"'"'for dir in /var/mobile/Media/PublicStaging /var/mobile/Media/iTunes_Control/iTunes/PublicStaging /var/mobile/Library/Caches/com.apple.mobile.installd.staging; do [ -d "$dir" ] && rm -rf "$dir"/* "$dir"/.[!.]* "$dir"/..?*; done; rm -f /tmp/install_*.ipa'"'"''
 }
 
+cleanup_permission_dialogues()
+{
+	local tool="$SCRIPTPATH/../tools/ios-permission-dialogues"
+	if [ -z "${WDA_RUNNER_BUNDLE_ID:-}" ]; then
+		return 0
+	fi
+	if [ -z "${IPHONE_UDID:-}" ] || [ ! -x "$tool/.venv/bin/python" ]; then
+		log_msg "Skipping permission cleanup. Set IPHONE_UDID and run uv sync --locked in $tool."
+		return 0
+	fi
+	if ! log_cmd env -i PATH="$PATH" HOME="$HOME" "$tool/.venv/bin/python" "$tool/dismiss.py" \
+		--udid "$IPHONE_UDID" --runner-bundle-id "$WDA_RUNNER_BUNDLE_ID"; then
+		log_msg "Permission cleanup failed after uninstalling $1. Continuing with the analysis result."
+	fi
+}
+
 uninstall_app()
 {
 	bundle_id="$1"
@@ -735,7 +751,9 @@ process_app()
 		cleanup_ios_staging
 		if log_cmd "$install_cmd" "$f"; then
 			analyse_installed_app "$appId" "$f"
-			log_cmd uninstall_app "$appId"
+			if log_cmd uninstall_app "$appId"; then
+				cleanup_permission_dialogues "$appId"
+			fi
 		else
 			log_msg "Installing $appId failed."
 		fi

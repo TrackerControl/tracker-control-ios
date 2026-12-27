@@ -85,6 +85,7 @@ def run_once(arguments):
     device_list = subprocess.run(
         ["idevice_id", "-l"], capture_output=True, text=True, timeout=10
     )
+    device_list.check_returncode()
     connected = device_list.stdout.splitlines()
     if arguments.udid not in connected:
         raise RuntimeError(f"iPhone {arguments.udid} is not connected over USB")
@@ -96,29 +97,35 @@ def run_once(arguments):
         "--udid", arguments.udid,
         "--runner-bundle-id", arguments.runner_bundle_id,
     ]
-    proxy_command = ["iproxy", f"{arguments.port}:8100", "-u", arguments.udid]
+    proxy_command = ["iproxy", "-u", arguments.udid, f"{arguments.port}:8100"]
 
     for attempt in range(arguments.retries):
-        runner = subprocess.Popen(runner_command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         proxy = subprocess.Popen(proxy_command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        runner = None
         try:
+            runner = subprocess.Popen(runner_command, stdout=subprocess.DEVNULL)
             for _ in range(45):
                 if runner.poll() is not None or proxy.poll() is not None:
                     raise RuntimeError("WebDriverAgent or iproxy exited during startup")
                 try:
-                    if client.request("GET", "/status").get("value", {}).get("ready"):
-                        return dismiss_alerts(client, arguments.limit)
+                    ready = client.request("GET", "/status").get("value", {}).get("ready")
                 except (OSError, ValueError):
-                    pass
+                    ready = False
+                if ready and proxy.poll() is None:
+                    break
                 time.sleep(1)
-            raise TimeoutError("WebDriverAgent did not become ready")
-        except (OSError, RuntimeError, TimeoutError):
+            else:
+                raise TimeoutError("WebDriverAgent did not become ready")
+        except (OSError, RuntimeError):
             if attempt == arguments.retries - 1:
                 raise
-            time.sleep(3)
+        else:
+            return dismiss_alerts(client, arguments.limit)
         finally:
-            stop_process(runner)
+            if runner is not None:
+                stop_process(runner)
             stop_process(proxy)
+        time.sleep(3)
 
 
 if __name__ == "__main__":

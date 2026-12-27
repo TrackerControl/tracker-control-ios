@@ -79,6 +79,8 @@ RUN_ONCE=0
 LIVE_LOG=1
 ```
 
+For optional [iOS 16 permission cleanup](tools/ios-permission-dialogues/README.md), install the helper dependencies as the analyser user and set `IPHONE_UDID` and `WDA_RUNNER_BUNDLE_ID` in `analyser/.env`. The queue runs cleanup after uninstalling each analysed app. It automatically mounts the matching developer image when needed.
+
 Safety defaults are already present in `.env.example`:
 
 ```sh

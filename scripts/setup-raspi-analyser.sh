@@ -65,6 +65,7 @@ mkdir -p "$INSTALL_DIR"
 rsync -a --delete \
 	--exclude '.git/' \
 	--exclude 'node_modules/' \
+	--exclude 'tools/ios-permission-dialogues/.venv/' \
 	--exclude 'backups/' \
 	--exclude 'cache/' \
 	--exclude 'analyser/.env' \
