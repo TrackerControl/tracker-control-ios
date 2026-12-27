@@ -25,6 +25,10 @@ uninstall_app()
 }
 
 list_installed_apps | cut -d, -f1 | tail -n +2 | while read -r line ; do
+    if [ -n "${WDA_RUNNER_BUNDLE_ID:-}" ] && [ "$line" = "$WDA_RUNNER_BUNDLE_ID" ]; then
+       continue
+    fi
+
     if [ "$line" == "com.spotify.client" ]; then
        continue
     fi
